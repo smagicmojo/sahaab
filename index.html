@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 27</p></div></section>
+<p class="authver">Sahaab &bull; Version 28</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -280,7 +280,14 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9), now
 const ADMIN='xalume'; let mode='local', fb=null, authMode='login', me=null, activeId=null, filter='All', replyTo=null, editing=null, selectedMsg=null, recorder=null, recChunks=[], typingTimer=0, unsubs=[];
 let S={users:[],convs:[],messages:[],statuses:[],tasks:[]};let usersLoaded=false;
 const cfg=window.SAHAAB_FIREBASE_CONFIG||{}; const hasFb=!!(cfg.apiKey&&cfg.projectId);
-if(hasFb){try{firebase.initializeApp(cfg);fb={auth:firebase.auth(),db:firebase.firestore()};mode='firebase';try{fb.db.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}}catch(e){console.error(e)}}
+if(hasFb){try{firebase.initializeApp(cfg);fb={auth:firebase.auth(),db:firebase.firestore()};mode='firebase';
+ // v28: NO offline persistence. enablePersistence({synchronizeTabs:true}) (v22)
+ // made reads/writes hang in Android WebView + iPad Safari (IndexedDB lease),
+ // so search timed out and messages never reached the server. App keeps its
+ // own localStorage chat cache instead. Force long-polling: WebChannel
+ // streaming is unreliable in WebView/PWA; long-polling is deterministic.
+ try{fb.db.settings({experimentalForceLongPolling:true})}catch(e){console.warn('lp',e)}
+}catch(e){console.error(e)}}
 if(mode!=='firebase'){$('authBanner').classList.remove('hidden');$('authBanner').textContent='Local Mode — testing on this device only.'}
 // v11 persistent login: stay logged in after app close / phone restart.
 // Firebase LOCAL persistence + restore session on reopen (no PIN again).
@@ -416,7 +423,7 @@ function watch(makeQ,onData,label){
  return()=>{stopped=true;clearTimeout(timer);if(un)try{un()}catch(e){}}}
 function startFirebase(){if(!me||!me.username){console.error('startFirebase: no username');return}
  _listenGen++;_msgSnapReady=false;_lastListenRestart=now();unsubs.forEach(f=>{try{f()}catch(e){}});unsubs=[];const db=fb.db;
- try{db.enableNetwork().catch(()=>{})}catch(e){}_flushDeletes();
+ _flushDeletes();
  const sub=(makeQ,key)=>{let first=true;unsubs.push(watch(makeQ,s=>{if(s.empty&&S[key].length&&(s.metadata.fromCache||first)){first=false;return}first=false;
   if(key==='messages'){if(_msgSnapReady)s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});_msgSnapReady=true}
   S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages')S.messages=S.messages.filter(m=>!tombMsgs().has(m.id)&&!tombConvs().has(m.convId));if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},key))};
@@ -435,10 +442,55 @@ function startFirebase(){if(!me||!me.username){console.error('startFirebase: no 
 let _hiddenAt=0;
 document.addEventListener('visibilitychange',()=>{if(document.hidden){_hiddenAt=now();return}
  if(mode==='firebase'&&me&&entered&&now()-_hiddenAt>20000&&now()-_lastListenRestart>15000){startFirebase();heartbeat();retryOutbox()}});
-window.addEventListener('online',()=>{if(mode==='firebase'&&me&&entered){try{fb.db.enableNetwork().catch(()=>{})}catch(e){}
+window.addEventListener('online',()=>{if(mode==='firebase'&&me&&entered){
  if(now()-_lastListenRestart>10000)startFirebase();retryOutbox()}});
-async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;Object.keys(data).forEach(k=>{if(k[0]==='_')delete data[k]});await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
-async function putFields(coll,id,fields){if(mode==='firebase')await fb.db.collection(coll).doc(id).update(fields);else saveLocal()}
+
+// v28 REST fallback: plain HTTPS to Firestore, bypasses SDK transport hangs
+// (WebView/iPad). Used when an SDK read/write does not answer in time.
+function _fsVal(v){if(v===null||v===undefined)return{nullValue:null};
+ if(typeof v==='string')return{stringValue:v};if(typeof v==='boolean')return{booleanValue:v};
+ if(typeof v==='number')return Number.isInteger(v)?{integerValue:String(v)}:{doubleValue:v};
+ if(Array.isArray(v))return{arrayValue:{values:v.map(_fsVal)}};
+ if(typeof v==='object'){const f={};for(const k in v)if(v[k]!==undefined)f[k]=_fsVal(v[k]);return{mapValue:{fields:f}}}
+ return{stringValue:String(v)}}
+function _jsVal(v){if(!v)return null;if('stringValue'in v)return v.stringValue;
+ if('booleanValue'in v)return v.booleanValue;if('integerValue'in v)return Number(v.integerValue);
+ if('doubleValue'in v)return v.doubleValue;if('nullValue'in v)return null;
+ if('timestampValue'in v)return Date.parse(v.timestampValue);
+ if('arrayValue'in v)return(v.arrayValue.values||[]).map(_jsVal);
+ if('mapValue'in v){const o={},f=v.mapValue.fields||{};for(const k in f)o[k]=_jsVal(f[k]);return o}
+ return null}
+async function _restFetch(path,opts={},ms=8000){
+ const user=fb.auth.currentUser;if(!user)throw new Error('not signed in');
+ const tok=await _timeout(user.getIdToken(),4000,'Auth');
+ const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),ms);
+ try{return await fetch('https://firestore.googleapis.com/v1/projects/'+cfg.projectId+'/databases/(default)/documents/'+path,
+  {...opts,signal:ctl.signal,headers:{Authorization:'Bearer '+tok,'Content-Type':'application/json',...(opts.headers||{})}})}
+ finally{clearTimeout(t)}}
+async function restPut(coll,id,data){
+ const fields={},mask=[];
+ for(const k in data){if(data[k]===undefined||k[0]==='_')continue;
+  if(k.includes('.')){const[a,b]=k.split(/\.(.+)/);fields[a]=fields[a]||{mapValue:{fields:{}}};
+   fields[a].mapValue.fields[b]=_fsVal(data[k]);mask.push(k)}
+  else{fields[k]=_fsVal(data[k]);mask.push(k)}}
+ if(!mask.length)return;
+ const q=mask.map(m=>'updateMask.fieldPaths='+encodeURIComponent(m)).join('&');
+ const r=await _restFetch(coll+'/'+encodeURIComponent(id)+'?'+q,{method:'PATCH',body:JSON.stringify({fields})},12000);
+ if(!r.ok)throw new Error('REST save '+r.status)}
+async function restGetUser(u){
+ const r=await _restFetch('users/'+encodeURIComponent(u),{},6000);
+ if(r.status===404)return null;if(!r.ok)throw new Error('REST search '+r.status);
+ const d=await r.json(),o={username:u};for(const k in(d.fields||{}))o[k]=_jsVal(d.fields[k]);
+ o.username=u;return o}
+
+async function put(coll,obj){if(mode!=='firebase')return saveLocal();
+ const{id,...data}=obj;Object.keys(data).forEach(k=>{if(k[0]==='_')delete data[k]});
+ const docId=id||obj.username;
+ try{await _timeout(fb.db.collection(coll).doc(docId).set(data,{merge:true}),7000,'Save')}
+ catch(e){await restPut(coll,docId,data)}}
+async function putFields(coll,id,fields){if(mode!=='firebase')return saveLocal();
+ try{await _timeout(fb.db.collection(coll).doc(id).update(fields),7000,'Save')}
+ catch(e){await restPut(coll,id,fields)}}
 async function withRetry(fn,tries=3){let err;for(let i=0;i<tries;i++){try{return await fn()}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)))}}throw err}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
 // v27 permanent-delete tombstones: deleted items never resurrect from cache/snapshot
@@ -572,7 +624,7 @@ async function addMsg(part){const c=activeConv();if(!c)return;
  if(isMedia(m))m.mediaExpiresAt=(m.scheduledAt||m.created)+MEDIA_TTL;
  m._pending=true;S.messages.push(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50);
  await deliverMsg(m)}
-async function deliverMsg(m){try{await withRetry(()=>put('messages',m));m._pending=false;m._failed=false;
+async function deliverMsg(m){try{await put('messages',m);m._pending=false;m._failed=false;
   if(!m.scheduledAt)queuePush(m)}catch(e){m._pending=false;m._failed=true;console.warn('send',e)}renderAll()}
 async function retryOutbox(){for(const m of S.messages.filter(x=>x._failed&&x.sender===me?.username))await deliverMsg(m)}
 async function sendText(){const t=$('composer').value.trim();if(!t)return;$('composer').value='';
@@ -798,7 +850,10 @@ async function exactUser(u){if(!u||u.length<3)return null;
  const known=_knownUser(u);if(known)return known;
  if(mode!=='firebase')return null;
  let lastErr=null,answered=false;
- // 1) Server first (fresh registrations), hard timeout so Searching never sticks.
+ // 1) REST first: plain HTTPS, fast even when SDK transport hangs (v28).
+ try{const ru=await restGetUser(u);answered=true;
+  if(ru)return _cacheUser(ru);return null}catch(e){lastErr=e}
+ // 2) SDK server read, hard timeout so Searching never sticks.
  try{const d=await _timeout(fb.db.collection('users').doc(u).get({source:'server'}),6000,'Search');
   answered=true;if(d.exists)return _cacheUser({username:u,...d.data()});
  }catch(e){lastErr=e}
@@ -1345,14 +1400,16 @@ function maybeLocalNotify(m){
 async function queuePush(m){
  if(mode!=='firebase'||!me)return;
  const to=m.members.filter(x=>x!==me.username);if(!to.length)return;
- try{await withRetry(()=>fb.db.collection('pushQueue').doc('msg_'+m.id).set({kind:'message',to,from:me.username,
-  title:'💬 '+(me.name||me.username),body:preview(m).slice(0,140),convId:m.convId,
-  created:now(),sent:false},{merge:true}))}catch(e){console.warn('pushQueue',e)}}
+ const q={kind:'message',to,from:me.username,title:'💬 '+(me.name||me.username),
+  body:preview(m).slice(0,140),convId:m.convId,created:now(),sent:false};
+ try{await _timeout(fb.db.collection('pushQueue').doc('msg_'+m.id).set(q,{merge:true}),6000,'Push')}
+ catch(e){try{await restPut('pushQueue','msg_'+m.id,q)}catch(e2){console.warn('pushQueue',e2)}}}
 async function queuePushCall(peer,video,callId,convId){
  if(mode!=='firebase'||!me)return;
- try{await withRetry(()=>fb.db.collection('pushQueue').doc('call_'+callId).set({kind:'call',to:[peer],from:me.username,
-  title:video?'🎥 Sahaab video call':'📞 Sahaab call',
-  body:(me.name||me.username)+' is calling…',convId,callId,created:now(),sent:false},{merge:true}))}catch(e){console.warn('pushQueueCall',e)}}
+ const q={kind:'call',to:[peer],from:me.username,title:video?'🎥 Sahaab video call':'📞 Sahaab call',
+  body:(me.name||me.username)+' is calling…',convId,callId,created:now(),sent:false};
+ try{await _timeout(fb.db.collection('pushQueue').doc('call_'+callId).set(q,{merge:true}),6000,'Push')}
+ catch(e){try{await restPut('pushQueue','call_'+callId,q)}catch(e2){console.warn('pushQueueCall',e2)}}}
 
 </script>
 </body></html>
