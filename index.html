@@ -158,11 +158,18 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 .authcard input{padding:14px;border-radius:14px;margin:6px 0 12px}
 .authcard .tabs{margin-bottom:16px}.authcard #authBtn{padding:15px;font-size:16px;border-radius:14px}
 .authver{text-align:center;color:#667781;font-size:12.5px;margin:22px 0 2px}
+/* v18 splash: no login flash, WhatsApp-style direct to chat */
+#splash{position:fixed;inset:0;z-index:999;background:#0b141a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+#splash img{width:96px;height:96px;border-radius:26px}
+#splash .sname{font-size:30px;font-weight:800}
+#splash .sspin{width:34px;height:34px;border-radius:50%;border:4px solid #2a3942;border-top-color:#00a884;animation:sspin .8s linear infinite}
+@keyframes sspin{to{transform:rotate(360deg)}}
 /* v11: visible delete/menu buttons (no need to discover long-press) */
 .msg{padding-right:34px}.msgmenu{position:absolute;top:2px;right:2px;width:30px;height:30px;padding:0;border-radius:50%;background:transparent;color:#aebac1;font-size:18px;line-height:1}
 .rowmenu{flex:0 0 auto;width:34px;height:34px;padding:0;border-radius:50%;background:transparent;color:#aebac1;font-size:19px}
 </style></head><body>
-<section id="auth"><div class="card authcard"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
+<div id="splash"><img src="icon.svg" alt="Sahaab"><div class="sname">Sahaab</div><div class="sspin"></div></div>
+<section id="auth" class="hidden"><div class="card authcard"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
 <p class="authsub">Welcome back</p>
 <div id="authBanner" class="banner hidden" style="border-radius:12px"></div>
 <div class="tabs"><button id="tabLogin" class="on" onclick="authTab('login')">Login</button><button id="tabReg" onclick="authTab('reg')">Register</button></div>
@@ -171,7 +178,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 17</p></div></section>
+<p class="authver">Sahaab &bull; Version 18</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -231,26 +238,58 @@ if(mode!=='firebase'){$('authBanner').classList.remove('hidden');$('authBanner')
 let restoring=false,entered=false;
 async function ensurePersistence(){if(mode!=='firebase')return;
  try{await fb.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL)}catch(e){console.warn('persistence',e)}}
-function rememberMe(){if(me)localStorage.setItem('sahaab_me',me.username)}
-function forgetMe(){localStorage.removeItem('sahaab_me');sessionStorage.removeItem('sahaab_me')}
+function rememberMe(){if(!me)return;localStorage.setItem('sahaab_me',me.username);
+ try{localStorage.setItem('sahaab_profile',JSON.stringify({username:me.username,name:me.name||me.username,about:me.about||'',ringtone:me.ringtone||'',joined:me.joined||0}))}catch(e){}}
+function forgetMe(){localStorage.removeItem('sahaab_me');localStorage.removeItem('sahaab_profile');localStorage.removeItem('sahaab_cache_v1');sessionStorage.removeItem('sahaab_me')}
+function cachedProfile(){try{const p=JSON.parse(localStorage.getItem('sahaab_profile')||'null');
+ if(p&&p.username&&p.username===localStorage.getItem('sahaab_me'))return p}catch(e){}return null}
+let _cacheTimer=0;
+function cacheChats(){if(!me||mode!=='firebase')return;clearTimeout(_cacheTimer);_cacheTimer=setTimeout(()=>{try{
+ const msgs=S.messages.slice(-300).map(m=>{const{data,...rest}=m;return rest});
+ localStorage.setItem('sahaab_cache_v1',JSON.stringify({u:me.username,convs:S.convs,
+  users:S.users.map(x=>({username:x.username,name:x.name||x.username,lastSeen:x.lastSeen||0})),messages:msgs}));
+}catch(e){}},600)}
+function loadChatCache(){try{const c=JSON.parse(localStorage.getItem('sahaab_cache_v1')||'null');
+ if(c&&me&&c.u===me.username){S.convs=c.convs||[];S.users=c.users&&c.users.length?c.users:[me];S.messages=c.messages||[]}}catch(e){}}
+function hideSplash(){const s=$('splash');if(s)s.classList.add('hidden')}
+function showAuth(){hideSplash();entered=false;$('app').classList.add('hidden');$('auth').classList.remove('hidden');
+ $('authBtn').disabled=false;$('authBtn').textContent=authMode==='login'?'Login':'Create account'}
 async function restoreSession(){
  if(mode==='local'){const u=localStorage.getItem('sahaab_me');
    const found=u&&S.users.find(x=>x.username===u&&!x.blocked);
-   if(found){me=found;enterApp()}return}
- restoring=true;$('authBtn').disabled=true;$('authBtn').textContent='Opening Sahaab…';
+   if(found){me=found;enterApp()}else showAuth();return}
+ restoring=true;
+ // v18: cached session -> straight to chat (WhatsApp-style), no login flash.
+ // Splash stays until auth resolves only when there is no cached profile.
+ const cached=cachedProfile();let optimistic=false;
+ if(cached){me={...cached,lastSeen:now()};loadChatCache();optimistic=true;enterApp()}
  await ensurePersistence();
+ let authResolved=false;
+ setTimeout(()=>{if(!authResolved&&!optimistic)showAuth()},10000);
  fb.auth.onAuthStateChanged(async user=>{
-  if(!user){restoring=false;if(!entered){$('authBtn').disabled=false;$('authBtn').textContent=authMode==='login'?'Login':'Create account'}return}
-  if(entered||me)return; // already in app (manual login path)
-  try{const u=(user.email||'').split('@')[0];if(!u)throw new Error('no user');
+  authResolved=true;
+  if(!user){restoring=false;
+   if(optimistic){optimistic=false;me=null;forgetMe()}
+   showAuth();return}
+  const u=(user.email||'').split('@')[0];
+  if(entered&&me&&me.username===u&&optimistic){
+   // Confirm cached session in background, then start live listeners.
+   try{const d=await fb.db.collection('users').doc(u).get();
+    if(d.exists&&d.data().blocked){forgetMe();await fb.auth.signOut();me=null;showAuth();
+      $('authErr').textContent='This account is blocked by admin @xalume.';return}
+    if(d.exists)me={uid:user.uid,...d.data()};
+    rememberMe();startFirebase();renderAll();
+   }catch(e){console.error('restore-confirm',e);startFirebase()}
+   restoring=false;return}
+  if(entered||me)return; // manual login path already in app
+  try{if(!u)throw new Error('no user');
    const d=await fb.db.collection('users').doc(u).get();
-   if(d.exists&&d.data().blocked){forgetMe();await fb.auth.signOut();
+   if(d.exists&&d.data().blocked){forgetMe();await fb.auth.signOut();showAuth();
      $('authErr').textContent='This account is blocked by admin @xalume.';return}
    me=d.exists?{uid:user.uid,...d.data()}:{username:u,uid:user.uid,name:u,about:'',lastSeen:now(),joined:now()};
    if(!d.exists||!d.data().uid)await fb.db.collection('users').doc(u).set(me,{merge:true});
-   rememberMe();startFirebase();enterApp();
-  }catch(e){console.error('restore',e);restoring=false;
-   $('authBtn').disabled=false;$('authBtn').textContent='Login'}
+   loadChatCache();rememberMe();startFirebase();enterApp();
+  }catch(e){console.error('restore',e);restoring=false;showAuth()}
  });
 }
 async function hash(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -316,9 +355,9 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
  }catch(e){err.textContent=e.message||String(e)}}
 async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
- const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{if(key==='messages')s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages')markDelivered();renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
+ const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{if(key==='messages')s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
  if(me.username===ADMIN){unsubs.push(db.collection('users').onSnapshot(s=>{S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=true;renderAll();cleanupGhostChats()},e=>console.error('users',e)))}else S.users=[me];
- unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cleanupGhostChats()},e=>console.error('convs',e)));
+ unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cacheChats();cleanupGhostChats()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
  listenIncomingCalls();
  unsubs.push(db.collection('users').doc(me.username).onSnapshot(async d=>{if(!d.exists)return;
@@ -328,7 +367,7 @@ function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
  sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
 async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
-function enterApp(){entered=true;try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
+function enterApp(){entered=true;hideSplash();try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
