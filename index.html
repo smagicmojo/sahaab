@@ -149,20 +149,28 @@ input,textarea,select{max-width:100%;font-size:16px}
 .msg{touch-action:pan-y;transition:transform .15s}
 .msg .swipereply{position:absolute;left:-34px;top:50%;transform:translateY(-50%);opacity:0;font-size:20px}
 body.light .swiperow,body.light .swiperow .row{background:#fff}
+/* v13 professional login */
+.authcard{text-align:left}.authcard .logo{display:block;margin:6px auto 4px;width:76px;height:76px}
+.authcard h1{text-align:center;font-size:34px;letter-spacing:.2px;margin:8px 0 2px}
+.authsub{text-align:center;color:#8696a0;margin:0 0 22px;font-size:15px}
+.authcard label{font-size:13px;color:#aebac1;font-weight:600}
+.authcard input{padding:14px;border-radius:14px;margin:6px 0 12px}
+.authcard .tabs{margin-bottom:16px}.authcard #authBtn{padding:15px;font-size:16px;border-radius:14px}
+.authver{text-align:center;color:#667781;font-size:12.5px;margin:22px 0 2px}
 /* v11: visible delete/menu buttons (no need to discover long-press) */
 .msg{padding-right:34px}.msgmenu{position:absolute;top:2px;right:2px;width:30px;height:30px;padding:0;border-radius:50%;background:transparent;color:#aebac1;font-size:18px;line-height:1}
 .rowmenu{flex:0 0 auto;width:34px;height:34px;padding:0;border-radius:50%;background:transparent;color:#aebac1;font-size:19px}
 </style></head><body>
-<section id="auth"><div class="card"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
-<p class="muted">Your small-team messenger.<br>Username + PIN. No phone number.</p>
-<div id="authBanner" class="banner" style="border-radius:12px"></div>
+<section id="auth"><div class="card authcard"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
+<p class="authsub">Welcome back</p>
+<div id="authBanner" class="banner hidden" style="border-radius:12px"></div>
 <div class="tabs"><button id="tabLogin" class="on" onclick="authTab('login')">Login</button><button id="tabReg" onclick="authTab('reg')">Register</button></div>
 <div id="nameWrap" class="hidden"><label>Display name</label><input id="authName" placeholder="Your name"></div>
 <label>Username</label><input id="authUser" placeholder="@username" autocapitalize="none" oninput="checkUserHint()">
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v12</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="authver">Sahaab &bull; Version 13</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -215,7 +223,7 @@ const ADMIN='xalume'; let mode='local', fb=null, authMode='login', me=null, acti
 let S={users:[],convs:[],messages:[],statuses:[],tasks:[]};let usersLoaded=false;
 const cfg=window.SAHAAB_FIREBASE_CONFIG||{}; const hasFb=!!(cfg.apiKey&&cfg.projectId);
 if(hasFb){try{firebase.initializeApp(cfg);fb={auth:firebase.auth(),db:firebase.firestore()};mode='firebase'}catch(e){console.error(e)}}
-$('authBanner').textContent=mode==='firebase'?'Team sync ON':'Local Mode — testing on this device only. Connect Firebase in config.js for team sync.';
+if(mode!=='firebase'){$('authBanner').classList.remove('hidden');$('authBanner').textContent='Local Mode — testing on this device only.'}
 // v11 persistent login: stay logged in after app close / phone restart.
 // Firebase LOCAL persistence + restore session on reopen (no PIN again).
 // Only explicit Logout / Clear device / admin block signs out.
