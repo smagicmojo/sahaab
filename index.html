@@ -171,7 +171,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 14</p></div></section>
+<p class="authver">Sahaab &bull; Version 15</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -707,7 +707,7 @@ function openProfile(){modal(`<h2>Profile</h2><div class="avatar" style="width:7
  <button class="ghost" onclick="previewRingtone()">▶ Preview</button></div>
  <p class="muted">Tap Preview once — iPhone needs a tap before sound can play.</p>
  <label>🔔 Notifications (message + call, phone locked)</label>
- <button class="ghost" style="width:100%" onclick="enableNotifications(true)">Enable notifications</button>
+ <button class="ghost" style="width:100%" onclick="enableNotifications(true)">${isNativeApp()?'✅ Notifications ON (Android app)':'Enable notifications'}</button>
  <p class="muted" id="pushStatus">${pushStatusText()}</p>
  <button style="width:100%;margin-top:14px" onclick="saveProfile()">Save</button>
  <div class="grid2" style="margin-top:10px"><button class="ghost" onclick="document.body.classList.toggle('light')">Light / Dark</button>
@@ -1001,7 +1001,21 @@ restoreSession();
 // notifications while app is alive in background. True closed-app push is
 // sent by a server reading pushQueue (see README) — no secret in this app.
 let swReg=null,pushInitDone=false;
+// v15: Android APK WebView has no window.Notification, but native FCM via
+// the SahaabNative JavascriptInterface bridge (MainActivity.Bridge).
+function isNativeApp(){try{return !!(window.SahaabNative&&(window.SahaabNative.getPlatform||window.SahaabNative.getFcmToken))}catch(e){return false}}
+function nativeToken(){try{return (window.SahaabNativeToken||(window.SahaabNative&&window.SahaabNative.getFcmToken&&window.SahaabNative.getFcmToken())||'')}catch(e){return window.SahaabNativeToken||''}}
+async function saveNativeToken(token){
+ token=token||nativeToken();if(!token)return false;
+ window.SahaabNativeToken=token;
+ if(me){me.fcmToken=token;
+  if(mode==='firebase'&&fb&&fb.db){try{await fb.db.collection('users').doc(me.username).set(
+   {fcmToken:token,fcmTokens:firebase.firestore.FieldValue.arrayUnion(token),
+    pushEnabledAt:now(),pushPlatform:'Android app (native FCM)'},{merge:true})}catch(e){console.warn('native token save',e)}}}
+ pushStatusRefresh();return true}
+window.onSahaabNativeToken=function(token){saveNativeToken(token)};
 function pushStatusText(){
+ if(isNativeApp())return nativeToken()||me?.fcmToken?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':'✅ Android app detected. Connecting notifications… reopen Sahaab if this stays.';
  if(!('Notification' in window))return 'Notifications are not supported in this browser. On iPhone, add Sahaab to Home Screen first (iOS 16.4+).';
  if(Notification.permission==='granted')return me?.fcmToken?'✅ Notifications ON for this device.':'✅ Permission allowed. Tap Enable to finish connecting this device.';
  if(Notification.permission==='denied')return '❌ Notifications blocked. Allow them in phone/browser site settings, then tap Enable.';
@@ -1013,6 +1027,12 @@ async function registerPushSW(){
   await navigator.serviceWorker.ready;return swReg}catch(e){console.warn('SW',e);return null}}
 async function initPush(){
  if(pushInitDone)return;pushInitDone=true;
+ if(isNativeApp()){ // native FCM handles alerts; no Web Push banner/SW needed
+  await saveNativeToken();
+  let tries=0;const iv=setInterval(async()=>{tries++;if(await saveNativeToken()||tries>15)clearInterval(iv)},2000);
+  const q=new URLSearchParams(location.search).get('chat');
+  if(q)setTimeout(()=>{if(S.convs.some(c=>c.id===q))openConv(q)},1200);
+  return}
  const reg=await registerPushSW();
  // Banner prompt (user tap = permission gesture)
  if(mode==='firebase'&&'Notification' in window&&Notification.permission==='default'){
@@ -1027,6 +1047,11 @@ async function initPush(){
  if(q)setTimeout(()=>{if(S.convs.some(c=>c.id===q))openConv(q)},1200)}
 async function enableNotifications(manual){
  try{
+  if(isNativeApp()){
+   let ok=await saveNativeToken();
+   for(let i=0;!ok&&i<10;i++){await new Promise(r=>setTimeout(r,500));ok=await saveNativeToken()}
+   if(manual)alert(ok?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':'✅ Android app detected. Notifications are connecting — keep Sahaab open a few seconds, then check Profile again. Also allow Notifications for Sahaab in Android Settings.');
+   pushStatusRefresh();return}
   if(!('Notification' in window)){if(manual)alert('Notifications not supported here. iPhone: open Sahaab in Safari → Share → Add to Home Screen, then open that icon and enable.');return}
   const perm=await Notification.requestPermission();
   if(perm!=='granted'){if(manual)alert('Notification permission not allowed. Allow it in site settings.');pushStatusRefresh();return}
@@ -1048,6 +1073,7 @@ async function enableNotifications(manual){
  }catch(e){console.warn('push',e);if(manual)alert('Could not enable notifications: '+e.message)}
  pushStatusRefresh()}
 async function showLocalNotification(title,body,opts={}){
+ if(isNativeApp())return; // native FCM service shows the alert
  if(!('Notification' in window)||Notification.permission!=='granted')return;
  const reg=swReg||await registerPushSW();
  const o={body,icon:'icon.svg',badge:'icon.svg',tag:opts.tag||'sahaab',renotify:true,
