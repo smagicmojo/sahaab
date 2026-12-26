@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 24</p></div></section>
+<p class="authver">Sahaab &bull; Version 25</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -427,6 +427,7 @@ function startFirebase(){if(!me||!me.username){console.error('startFirebase: no 
  listenIncomingCalls();
  unsubs.push(watch(()=>db.collection('users').doc(me.username),async d=>{if(!d.exists)return;
   const data=d.data();me.blocked=!!data.blocked;if(data.fcmToken)me.fcmToken=data.fcmToken;if(data.fcmTokens)me.fcmTokens=data.fcmTokens;
+  try{const nt=(typeof nativeToken==='function')?nativeToken():'';if(nt&&((data.fcmTokens||[]).includes(nt)||data.fcmToken===nt)&&!window.__tokenVerified){window.__tokenVerified=true;window.__tokenError='';if(typeof pushStatusRefresh==='function')pushStatusRefresh()}}catch(e){}
   if(data.blocked&&me.username!==ADMIN){cleanupCall();alert('This account is blocked by admin @xalume.');
    try{await fb.auth.signOut()}catch(e){}forgetMe();location.reload()}},'me'));
  sub(()=>db.collection('statuses'),'statuses');sub(()=>db.collection('tasks').where('members','array-contains',me.username),'tasks');}
@@ -1195,19 +1196,34 @@ let swReg=null,pushInitDone=false;
 // the SahaabNative JavascriptInterface bridge (MainActivity.Bridge).
 function isNativeApp(){try{return !!(window.SahaabNative&&(window.SahaabNative.getPlatform||window.SahaabNative.getFcmToken))}catch(e){return false}}
 function nativeToken(){try{return (window.SahaabNativeToken||(window.SahaabNative&&window.SahaabNative.getFcmToken&&window.SahaabNative.getFcmToken())||'')}catch(e){return window.SahaabNativeToken||''}}
+let _tokenSaveInFlight=null;
+function _withTimeout(promise,ms,label){return Promise.race([promise,new Promise((_,rej)=>setTimeout(()=>rej(new Error(label+' timeout')),ms))])}
 async function saveNativeToken(token){
- token=token||nativeToken();if(!token||!me||!me.username||mode!=='firebase'||!fb||!fb.db)return false;
+ token=token||nativeToken();
+ if(!token){window.__tokenError='Android did not give a notification token yet';pushStatusRefresh();return false}
+ if(!me||!me.username||mode!=='firebase'||!fb||!fb.db)return false;
+ if(window.__tokenVerified&&window.SahaabNativeToken===token)return true;
+ if(_tokenSaveInFlight)return _tokenSaveInFlight;
  window.SahaabNativeToken=token;me.fcmToken=token;
- try{await fb.db.collection('users').doc(me.username).set(
+ _tokenSaveInFlight=(async()=>{try{
+  // v25: Firestore write ack IS server proof. Old code then did a verify
+  // get() that could hang forever in WebView -> 'Connecting' stuck even
+  // though token was saved. Timeout + profile-listener echo instead.
+  await _withTimeout(fb.db.collection('users').doc(me.username).set(
    {fcmToken:token,fcmTokens:firebase.firestore.FieldValue.arrayUnion(token),
-    pushEnabledAt:now(),pushPlatform:'Android app (native FCM)'},{merge:true});
-  const d=await fb.db.collection('users').doc(me.username).get();
-  const ok=d.exists&&((d.data().fcmTokens||[]).includes(token)||d.data().fcmToken===token);
-  window.__tokenVerified=ok;if(ok)me.fcmTokens=d.data().fcmTokens||[token];
-  pushStatusRefresh();return ok}catch(e){console.warn('native token save',e);window.__tokenVerified=false;pushStatusRefresh();return false}}
+    pushEnabledAt:now(),pushPlatform:'Android app (native FCM)'},{merge:true}),8000,'token save');
+  window.__tokenVerified=true;window.__tokenError='';
+  me.fcmTokens=[...new Set([...(me.fcmTokens||[]),token])];
+  pushStatusRefresh();return true
+ }catch(e){console.warn('native token save',e);
+  // Write may still land; profile listener echo proves it.
+  if((me.fcmTokens||[]).includes(token)){window.__tokenVerified=true;window.__tokenError='';pushStatusRefresh();return true}
+  window.__tokenVerified=false;window.__tokenError=(e&&e.message)||String(e);pushStatusRefresh();return false}
+ finally{_tokenSaveInFlight=null}})();
+ return _tokenSaveInFlight}
 window.onSahaabNativeToken=function(token){saveNativeToken(token)};
 function pushStatusText(){
- if(isNativeApp())return window.__tokenVerified?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':'⏳ Connecting notifications… keep Sahaab open a few seconds.';
+ if(isNativeApp())return window.__tokenVerified?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':(window.__tokenError?'⚠️ Notifications connecting failed ('+window.__tokenError+'). Tap Notifications ON again; allow Notifications for Sahaab in Android Settings.':'⏳ Connecting notifications… keep Sahaab open a few seconds.');
  if(!('Notification' in window))return 'Notifications are not supported in this browser. On iPhone, add Sahaab to Home Screen first (iOS 16.4+).';
  if(Notification.permission==='granted')return me?.fcmToken?'✅ Notifications ON for this device.':'✅ Permission allowed. Tap Enable to finish connecting this device.';
  if(Notification.permission==='denied')return '❌ Notifications blocked. Allow them in phone/browser site settings, then tap Enable.';
@@ -1243,8 +1259,7 @@ async function enableNotifications(manual){
  try{
   if(isNativeApp()){
    let ok=await saveNativeToken();
-   for(let i=0;!ok&&i<10;i++){await new Promise(r=>setTimeout(r,500));ok=await saveNativeToken()}
-   if(manual)alert(ok?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':'✅ Android app detected. Notifications are connecting — keep Sahaab open a few seconds, then check Profile again. Also allow Notifications for Sahaab in Android Settings.');
+   if(manual)alert(ok?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':'⚠️ Notifications not connected yet: '+(window.__tokenError||'no token from Android')+'. Allow Notifications for Sahaab in Android Settings, then tap again.');
    pushStatusRefresh();return}
   if(!('Notification' in window)){if(manual)alert('Notifications not supported here. iPhone: open Sahaab in Safari → Share → Add to Home Screen, then open that icon and enable.');return}
   const perm=await Notification.requestPermission();
