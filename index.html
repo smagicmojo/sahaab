@@ -179,6 +179,41 @@ body.light .chat{background-color:#efeae2}
 /* v11: visible delete/menu buttons (no need to discover long-press) */
 .msg{padding-right:34px}.msgmenu{position:absolute;top:2px;right:2px;width:30px;height:30px;padding:0;border-radius:50%;background:transparent;color:#aebac1;display:grid;place-items:center}.msgmenu .ic24{width:18px;height:18px}
 .rowmenu{flex:0 0 auto;width:34px;height:34px;padding:0;border-radius:50%;background:transparent;color:#aebac1;font-size:19px}
+/* v21 WhatsApp-style front (Sahaab branding) */
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.side{background:#0b141a;border-right:1px solid #222d34}
+.sidehead{background:#0b141a;padding:calc(14px + env(safe-area-inset-top)) 16px 6px;align-items:center}
+.bigtitle{font-size:30px;font-weight:800;letter-spacing:-.4px;color:#e9edef;flex:1}
+.sidehead .iconbtn{color:#e9edef;padding:8px}
+.search{padding:8px 14px 10px}
+.searchpill{display:flex;align-items:center;gap:10px;background:#202c33;border-radius:999px;padding:0 16px;height:46px;color:#8696a0}
+.searchpill input{flex:1;background:transparent;border:0;padding:0;font-size:16px;color:#e9edef}
+.searchpill input::placeholder{color:#8696a0}
+.searchpill .ic24{width:21px;height:21px;flex:0 0 auto}
+.chips{padding:2px 14px 12px;gap:8px}
+.chip{background:#202c33;color:#d1d7db;padding:7px 14px;font-size:14.5px;font-weight:600;border-radius:999px}
+.chip.on{background:#0a3d2e;color:#25d366}
+.swiperow{background:#0b141a;border-bottom:0}
+.swiperow .row{background:#0b141a;padding:10px 16px;gap:14px;align-items:center}
+.row:hover,.row.on{background:#202c33}
+.row .avatar{width:52px;height:52px;font-size:20px}
+.row .title{font-size:17px;font-weight:600;color:#e9edef}
+.row .sub{font-size:14.5px;color:#8696a0;margin-top:2px}
+.row .sub.unreadsub{color:#d1d7db;font-weight:600}
+.rowmeta{text-align:right;flex:0 0 auto;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.rowtime{font-size:12.5px;color:#8696a0;white-space:nowrap}
+.rowtime.unreadtime{color:#25d366;font-weight:700}
+.badge{background:#25d366;color:#06281f;min-width:22px;height:22px;font-size:12.5px}
+.bottomnav{grid-template-columns:repeat(5,1fr);background:#111b21;border-top:1px solid #222d34;padding:8px 4px}
+.bottomnav button{color:#8696a0;font-size:12.5px;font-weight:600;gap:3px;padding:4px 0}
+.bottomnav button .ic24{width:25px;height:25px}
+.bottomnav button.on{color:#25d366}
+body.light .side,body.light .sidehead,body.light .swiperow,body.light .swiperow .row{background:#fff}
+body.light .bigtitle,body.light .row .title{color:#111b21}
+body.light .searchpill,body.light .chip{background:#f0f2f5;color:#54656f}
+body.light .chip.on{background:#d9fdd3;color:#008069}
+body.light .bottomnav{background:#fff}
+@media(max-width:760px){.row .avatar{width:52px;height:52px}.row{padding:10px 16px}}
 </style></head><body>
 <div id="splash"><img src="icon.svg" alt="Sahaab"><div class="sname">Sahaab</div><div class="sspin"></div></div>
 <section id="auth" class="hidden"><div class="card authcard"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
@@ -190,15 +225,17 @@ body.light .chat{background-color:#efeae2}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 20</p></div></section>
+<p class="authver">Sahaab &bull; Version 21</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
-<aside class="side"><div class="sidehead"><img class="brandlogo" src="icon.svg" alt="Sahaab"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
-<button class="iconbtn" title="Status" onclick="openStatus()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm0-13c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5z"/></svg></button><button class="iconbtn" title="New chat" onclick="openNewChat()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button></div>
-<div class="search"><input id="search" placeholder="Search chats & messages" oninput="renderList()"></div>
+<aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
+<span class="hidden"><span id="myAvatar"></span><span id="mySub"></span></span>
+<button class="iconbtn" title="New chat" onclick="openNewChat()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button>
+<button class="iconbtn hidden" id="adminNav" title="Admin" onclick="openAdmin()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg></button>
+<button class="iconbtn" title="Menu" onclick="openProfile()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button></div>
+<div class="search"><div class="searchpill"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg><input id="search" placeholder="Search" oninput="renderList()"></div></div>
 <div class="chips" id="chips"></div><div class="list" id="chatList"></div>
-<nav class="bottomnav"><button class="on" onclick="setView('chats',this)"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>Chats</button><button onclick="openStatus()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm0-13c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5z"/></svg>Status</button>
-<button onclick="openProfile()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>Profile</button><button id="adminNav" class="hidden" onclick="openAdmin()"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>Admin</button></nav></aside>
+<nav class="bottomnav"><button data-nav="updates" onclick="navTo('updates',this)"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm0-13c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5z"/></svg>Updates</button><button data-nav="calls" onclick="navTo('calls',this)"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>Calls</button><button data-nav="communities" onclick="navTo('communities',this)"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11c1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3 1.34 3 3 3zm-8 0c1.66 0 3-1.34 3-3S9.66 5 8 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></svg>Communities</button><button data-nav="chats" class="on" onclick="navTo('chats',this)"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>Chats</button><button data-nav="you" onclick="navTo('you',this)"><svg class="ic24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>You</button></nav></aside>
 
 <main class="chat"><div id="noChat" class="empty"><img src="icon.svg"><h2>Sahaab Messenger</h2><p>Select a chat, or tap New chat and search a username.</p></div>
 <div id="chatView" class="hidden" style="display:flex;flex-direction:column;min-height:0;flex:1">
@@ -401,13 +438,22 @@ function chatHidden(c){const t=c.chatDeletedAt?.[me.username];if(!t)return false
  return !S.messages.some(m=>m.convId===c.id&&m.created>t&&!(m.deletedFor||[]).includes(me.username))}
 function lastMsg(c){const ms=convMsgs(c.id).filter(m=>!m.scheduledAt||m.scheduledAt<=now());return ms[ms.length-1]}
 function unread(c){return convMsgs(c.id).filter(m=>m.sender!==me.username&&!(m.readBy||[]).includes(me.username)&&(!m.scheduledAt||m.scheduledAt<=now())).length}
+function fmtListTime(t){const d=new Date(t),n=new Date(),day=x=>new Date(x.getFullYear(),x.getMonth(),x.getDate()).getTime();
+ const diff=(day(n)-day(d))/864e5;if(diff===0)return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+ if(diff===1)return'Yesterday';if(diff<7)return d.toLocaleDateString([],{weekday:'long'});
+ return d.toLocaleDateString([],{day:'2-digit',month:'2-digit',year:'2-digit'})}
 function fmtTime(t){const d=new Date(t);return d.toLocaleDateString([],{day:'numeric',month:'short'})+' '+d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
 function preview(m){if(!m)return'No messages yet';if(m.deleted)return'🚫 Message deleted';if(mediaExpired(m))return mediaLabel(m)+' deleted after 3 days';return{image:'📷 Photo',audio:'🎤 Voice note',file:'📄 '+(m.fileName||'Document'),poll:'📊 '+(m.text||'Poll')}[m.type]||m.text||''}
 let _renderQueued=false;function renderAll(){if(!me||_renderQueued)return;_renderQueued=true;requestAnimationFrame(()=>{_renderQueued=false;if(!me)return;const m=$('msgs');const nearBottom=!m||m.scrollHeight-m.scrollTop-m.clientHeight<160;renderChips();renderList();renderChat();if(activeId&&nearBottom&&m)m.scrollTop=1e9;markActiveRead()})}
-function renderChips(){$('chips').innerHTML=['All','Unread','Groups','Archived','Starred'].map(f=>`<button class="chip ${filter===f?'on':''}" onclick="filter='${f}';renderAll()">${f}</button>`).join('')}
+function renderChips(){$('chips').innerHTML=['All','Unread','Favourites','Groups','Archived','Starred'].map(f=>`<button class="chip ${filter===f?'on':''}" onclick="filter='${f}';renderAll()">${f}</button>`).join('')}
 function setView(v,el){filter='All';renderAll()}
+function navTo(v,el){document.querySelectorAll('.bottomnav button').forEach(b=>b.classList.toggle('on',b===el));
+ if(v==='updates')openStatus();else if(v==='calls')openCalls();else if(v==='you')openProfile();
+ else{filter=v==='communities'?'Groups':'All';renderAll()}}
+function openCalls(){const dms=S.convs.filter(c=>c.type==='dm'&&c.members.includes(me.username));
+ modal(`<h2>Calls</h2>`+(dms.map(c=>{const o=c.members.find(m=>m!==me.username);return`<div class="item"><div class="avatar">${esc((user(o).name||o)[0].toUpperCase())}</div><div class="grow"><div class="title">${esc(user(o).name||o)}</div><div class="sub">@${esc(o)}${isOnline(o)?' • online':''}</div></div><button class="iconbtn" title="Voice call" onclick="closeModal();openConv('${c.id}');setTimeout(()=>startCall(false),350)">${ICONS.phone}</button><button class="iconbtn" title="Video call" onclick="closeModal();openConv('${c.id}');setTimeout(()=>startCall(true),350)">${ICONS.video}</button></div>`}).join('')||'<p class="muted">No chats yet. Start a chat first, then call.</p>')+`<button class="ghost" style="width:100%;margin-top:10px" onclick="closeModal()">Close</button>`)}
 function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let cs=S.convs.filter(c=>c.members.includes(me.username)&&!isGhostConv(c)&&!chatHidden(c));
- if(filter==='Unread')cs=cs.filter(c=>unread(c)>0);if(filter==='Groups')cs=cs.filter(c=>c.type==='group');
+ if(filter==='Unread')cs=cs.filter(c=>unread(c)>0);if(filter==='Favourites')cs=cs.filter(c=>(c.pinnedBy||[]).includes(me.username));if(filter==='Groups')cs=cs.filter(c=>c.type==='group');
  if(filter==='Archived')cs=cs.filter(c=>(c.archivedBy||[]).includes(me.username));else if(filter!=='Starred')cs=cs.filter(c=>!(c.archivedBy||[]).includes(me.username));
  cs.sort((a,b)=>((b.pinnedBy||[]).includes(me.username)-((a.pinnedBy||[]).includes(me.username)))||((lastMsg(b)?.created||b.created)-(lastMsg(a)?.created||a.created)));
  let html='';
@@ -423,7 +469,7 @@ function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let 
    <div class="row ${c.id===activeId?'on':''}" data-conv="${c.id}" onclick="rowClick(event,'${c.id}')" oncontextmenu="chatMenu(event,'${c.id}')"
     ontouchstart="chatTouchStart(event,'${c.id}')" ontouchmove="chatTouchMove(event)" ontouchend="chatTouchEnd(event)"><div class="avatar">${esc(convTitle(c)[0]||'?')}${other&&isOnline(other)?'<span class="dot"></span>':''}</div>
    <div class="grow"><div class="title">${(c.pinnedBy||[]).includes(me.username)?'📌 ':''}${esc(convTitle(c))} ${(c.mutedBy||[]).includes(me.username)?'🔇':''}</div>
-   <div class="sub">${esc(preview(m))}</div></div><div style="text-align:right"><div class="sub">${m?fmtTime(m.created):''}</div>${u?`<span class="badge">${u}</span>`:''}</div><button class="rowmenu" title="Chat options" onclick="event.stopPropagation();chatMenu('${c.id}')">${ICONS.dots}</button></div></div>`}).join('')
+   <div class="sub ${u?'unreadsub':''}">${esc(preview(m))}</div></div><div class="rowmeta"><div class="rowtime ${u?'unreadtime':''}">${m?fmtListTime(m.created):''}</div>${u?`<span class="badge">${u}</span>`:''}</div></div></div>`}).join('')
   ||'<div class="empty">No chats yet<br><br><button onclick="openNewChat()">Start a chat</button></div>';}
  $('chatList').innerHTML=html}
 let histChat=false;
