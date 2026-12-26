@@ -149,7 +149,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v8</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="muted">Admin: @xalume • v9</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -179,7 +179,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <button class="plusopt" onclick="plusAction(openTasks)"><span class="ic" style="background:#db2777">✓</span>Task</button>
 <button class="plusopt" onclick="plusAction(()=>toggleSched(true))"><span class="ic" style="background:#475569">⏰</span>Schedule</button>
 <button class="plusopt" onclick="plusAction(openAI)"><span class="ic" style="background:#0f766e">✨</span>AI tools</button>
-</div></div>
+</div><p class="muted" style="margin:8px 2px 0">📷 Photo / 📄 Document / 🎤 Voice auto-delete after 3 days. Text stays.</p></div>
 <div id="recBar" class="recbar hidden"><span class="recdot"></span><span class="rectimer" id="recTimer">0:00</span><div class="recwave" id="recWave"></div><button class="recbtn ghost" id="recPauseBtn" title="Pause" onclick="pauseRecord()">⏸</button><button class="recbtn danger" title="Cancel" onclick="cancelRecord()">🗑</button><button class="recbtn" title="Send voice note" onclick="sendRecord()">➤</button></div>
 <div class="comprow"><button class="round ghost" id="plusBtn" title="More options" onclick="togglePlus()">＋</button>
 <input type="file" id="fileIn" class="hidden" onchange="sendFile(this)">
@@ -207,6 +207,28 @@ async function hash(s){const b=await crypto.subtle.digest('SHA-256',new TextEnco
 function loadLocal(){try{S=JSON.parse(localStorage.getItem('sahaab_db_v1'))||S}catch(e){} }
 function saveLocal(){if(mode==='local')localStorage.setItem('sahaab_db_v1',JSON.stringify(S))}
 loadLocal();
+// Media auto-delete v9: photo/document/voice data removed after 3 days to
+// keep Firebase free. Text/poll messages stay. Old media (no expiry field)
+// expires 3 days after its created time.
+const MEDIA_TTL=3*24*3600e3, MEDIA_TYPES=['image','file','audio'];
+const isMedia=m=>!!m&&MEDIA_TYPES.includes(m.type);
+const mediaExpiry=m=>m.mediaExpiresAt||((m.scheduledAt&&m.scheduledAt>m.created?m.scheduledAt:m.created)+MEDIA_TTL);
+const mediaExpired=m=>isMedia(m)&&(m.mediaDeleted||!m.data||mediaExpiry(m)<=now());
+const mediaLabel=m=>({image:'📷 Photo',file:'📄 Document',audio:'🎤 Voice note'}[m.type]||'Media');
+let mediaCleanupRunning=false,mediaCleanupTimer=0;
+function scheduleMediaCleanup(){clearTimeout(mediaCleanupTimer);mediaCleanupTimer=setTimeout(()=>cleanupExpiredMedia(),800)}
+async function cleanupExpiredMedia(){if(!me||mediaCleanupRunning)return;
+ const expired=S.messages.filter(m=>isMedia(m)&&m.data&&mediaExpiry(m)<=now());
+ const oldStatuses=S.statuses.filter(x=>x.data&&now()-x.created>MEDIA_TTL);
+ if(!expired.length&&!oldStatuses.length)return;mediaCleanupRunning=true;
+ try{for(const m of expired){m.data='';m.mediaDeleted=true;m.mediaDeletedAt=now();
+   if(mode==='firebase'){try{await fb.db.collection('messages').doc(m.id).update({data:firebase.firestore.FieldValue.delete(),mediaDeleted:true,mediaDeletedAt:m.mediaDeletedAt,mediaExpiresAt:mediaExpiry(m)})}
+    catch(e){await put('messages',m)}}
+  }
+  for(const x of oldStatuses){x.data='';x.mediaDeleted=true;
+   if(mode==='firebase'){try{await fb.db.collection('statuses').doc(x.id).update({data:firebase.firestore.FieldValue.delete(),mediaDeleted:true})}catch(e){await put('statuses',x)}}}
+  if(mode==='local')saveLocal();renderAll();
+ }catch(e){console.error('media cleanup',e)}finally{mediaCleanupRunning=false}}
 async function clearDevice(){try{if(fb)await fb.auth.signOut()}catch(e){}localStorage.removeItem('sahaab_db_v1');sessionStorage.removeItem('sahaab_me');location.reload()}
 function authTab(t){authMode=t;$('tabLogin').classList.toggle('on',t==='login');$('tabReg').classList.toggle('on',t==='reg');$('nameWrap').classList.toggle('hidden',t==='login');$('authBtn').textContent=t==='login'?'Login':'Create account';checkUserHint()}
 function cleanUser(v){return v.trim().toLowerCase().replace(/^@/,'').replace(/[^a-z0-9_]/g,'')}
@@ -244,7 +266,7 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
  }catch(e){err.textContent=e.message||String(e)}}
 async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
- const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{S[key]=s.docs.map(d=>({id:d.id,...d.data()}));renderAll()},e=>console.error(key,e)));
+ const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{S[key]=s.docs.map(d=>({id:d.id,...d.data()}));renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
  if(me.username===ADMIN)sub(db.collection('users'),'users');else S.users=[me];
  unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
@@ -260,7 +282,7 @@ function enterApp(){try{history.replaceState({sahaab:'home'},'')}catch(e){}$('au
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
- heartbeat();setInterval(heartbeat,30000);setInterval(()=>{renderAll()},60000);renderAll()}
+ heartbeat();setInterval(heartbeat,30000);setInterval(()=>{renderAll();scheduleMediaCleanup()},60000);renderAll();scheduleMediaCleanup()}
 async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();const{blocked,blockedAt,blockedBy,...safe}=me;await put('users',safe)}
 function user(u){return S.users.find(x=>x.username===u)||{username:u,name:u,lastSeen:0}}
 function isOnline(u){return now()-(user(u).lastSeen||0)<90000}
@@ -269,7 +291,7 @@ function convMsgs(id){const c=S.convs.find(x=>x.id===id);return S.messages.filte
 function lastMsg(c){const ms=convMsgs(c.id).filter(m=>!m.scheduledAt||m.scheduledAt<=now());return ms[ms.length-1]}
 function unread(c){return convMsgs(c.id).filter(m=>m.sender!==me.username&&!(m.readBy||[]).includes(me.username)&&(!m.scheduledAt||m.scheduledAt<=now())).length}
 function fmtTime(t){const d=new Date(t);return d.toLocaleDateString([],{day:'numeric',month:'short'})+' '+d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
-function preview(m){if(!m)return'No messages yet';if(m.deleted)return'🚫 Message deleted';return{image:'📷 Photo',audio:'🎤 Voice note',file:'📄 '+(m.fileName||'Document'),poll:'📊 '+(m.text||'Poll')}[m.type]||m.text||''}
+function preview(m){if(!m)return'No messages yet';if(m.deleted)return'🚫 Message deleted';if(mediaExpired(m))return mediaLabel(m)+' deleted after 3 days';return{image:'📷 Photo',audio:'🎤 Voice note',file:'📄 '+(m.fileName||'Document'),poll:'📊 '+(m.text||'Poll')}[m.type]||m.text||''}
 function renderAll(){if(!me)return;renderChips();renderList();renderChat()}
 function renderChips(){$('chips').innerHTML=['All','Unread','Groups','Archived','Starred'].map(f=>`<button class="chip ${filter===f?'on':''}" onclick="filter='${f}';renderAll()">${f}</button>`).join('')}
 function setView(v,el){filter='All';renderAll()}
@@ -291,7 +313,7 @@ function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let 
 let histChat=false;
 window.addEventListener('popstate',e=>{if($('modalRoot').innerHTML){closeModal();if(histChat)history.pushState({sahaab:'chat',id:activeId},'');return}
  histChat=false;activeId=null;$('main').classList.remove('showchat');renderAll()});
-async function openConv(id){const wasChat=histChat&&activeId===id;activeId=id;
+async function openConv(id){scheduleMediaCleanup();const wasChat=histChat&&activeId===id;activeId=id;
  if(!wasChat){try{history.pushState({sahaab:'chat',id},'');histChat=true}catch(e){}}$('main').classList.add('showchat');const c=S.convs.find(x=>x.id===id);if(!c)return;
  for(const m of convMsgs(id)){if(m.sender!==me.username&&!(m.readBy||[]).includes(me.username)){m.readBy=[...(m.readBy||[]),me.username];await put('messages',m)}}
  renderAll();setTimeout(()=>{$('msgs').scrollTop=1e9},50)}
@@ -307,6 +329,7 @@ function ticks(m){if(m.sender!==me.username)return'';const others=(S.convs.find(
  return others.length&&others.every(o=>(m.readBy||[]).includes(o))?' <span style="color:#53bdeb">✓✓</span>':' ✓'}
 function msgHtml(c,m){const mine=m.sender===me.username;let body='';
  if(m.deleted)body='<i>🚫 This message was deleted</i>';
+ else if(mediaExpired(m))body=`<i>${mediaLabel(m)} deleted after 3 days</i>${m.text?'<br>'+esc(m.text):''}`;
  else if(m.type==='image')body=`<img src="${m.data}">${m.text?esc(m.text):''}`;
  else if(m.type==='audio')body=voiceHtml(m);
  else if(m.type==='file')body=`<a href="${m.data}" download="${esc(m.fileName)}" style="color:#7dd3fc">📄 ${esc(m.fileName)}</a>`;
@@ -333,6 +356,7 @@ async function addMsg(part){const c=activeConv();if(!c)return;
   if(peer&&user(peer).blocked)return alert('@'+peer+' is blocked by admin. You cannot message them.')}const sched=$('schedAt').value?new Date($('schedAt').value).getTime():null;
  const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],reactions:{},starredBy:[],
   replyTo:replyTo?{id:replyTo.id,text:preview(replyTo),sender:replyTo.sender}:null,scheduledAt:sched&&sched>now()?sched:null,...part};
+ if(isMedia(m))m.mediaExpiresAt=(m.scheduledAt||m.created)+MEDIA_TTL;
  S.messages.push(m);await put('messages',m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50)}
 async function sendText(){const t=$('composer').value.trim();if(!t)return;$('composer').value='';
  if(editing){const m=S.messages.find(x=>x.id===editing);m.text=t;m.edited=true;editing=null;await put('messages',m);renderAll();return}
@@ -377,7 +401,8 @@ function forwardMsg(id){const cs=S.convs.filter(c=>c.members.includes(me.usernam
  <button class="small" onclick="doForward('${id}','${c.id}')">Send</button></div>`).join('')||'<p class="muted">No chats yet.</p>'}
  <button class="ghost" style="width:100%;margin-top:10px" onclick="closeModal()">Cancel</button>`)}
 async function doForward(id,convId){const src=S.messages.find(m=>m.id===id);const c=S.convs.find(x=>x.id===convId);if(!src||!c)return;
- const m={...src,id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],forwarded:true,replyTo:null,scheduledAt:null,reactions:{},starredBy:[]};
+ if(mediaExpired(src)){closeModal();return alert(mediaLabel(src)+' was deleted after 3 days and cannot be forwarded.')} 
+ const m={...src,id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],forwarded:true,replyTo:null,scheduledAt:null,reactions:{},starredBy:[],mediaDeleted:false,mediaDeletedAt:null,mediaExpiresAt:isMedia(src)?now()+MEDIA_TTL:null};
  S.messages.push(m);await put('messages',m);closeModal();selectedMsg=null;renderAll();alert('↪ Forwarded to '+convTitle(c))}
 async function doForwardUser(id,u){let c=S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
  if(!c){c={id:'dm_'+[me.username,u].sort().join('_'),type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
