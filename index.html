@@ -162,7 +162,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v11</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="muted">Admin: @xalume • v12</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -693,10 +693,14 @@ function openProfile(){modal(`<h2>Profile</h2><div class="avatar" style="width:7
  <p><b>${esc(me.name)}</b><br><span class="muted">@${esc(me.username)}${me.username===ADMIN?' • Admin':''}</span></p>
  <label>Display name</label><input id="profName" value="${esc(me.name||'')}">
  <label>About</label><input id="profAbout" value="${esc(me.about||'')}">
+ <label>🔔 Ringtone (incoming call)</label>
+ <div style="display:flex;gap:8px"><select id="ringSel" style="flex:1">${RINGTONES.map(t=>`<option value="${t.id}" ${getRingtone()===t.id?'selected':''}>${t.name}</option>`).join('')}</select>
+ <button class="ghost" onclick="previewRingtone()">▶ Preview</button></div>
+ <p class="muted">Tap Preview once — iPhone needs a tap before sound can play. Keep Sahaab open for calls to ring.</p>
  <button style="width:100%;margin-top:14px" onclick="saveProfile()">Save</button>
  <div class="grid2" style="margin-top:10px"><button class="ghost" onclick="document.body.classList.toggle('light')">Light / Dark</button>
  <button class="danger" onclick="logout()">Logout</button></div>`)}
-async function saveProfile(){me.name=$('profName').value.trim()||me.username;me.about=$('profAbout').value.trim();
+async function saveProfile(){setRingtone($('ringSel').value);me.name=$('profName').value.trim()||me.username;me.about=$('profAbout').value.trim();
  const u=S.users.find(x=>x.username===me.username);if(u)Object.assign(u,me);await put('users',me);closeModal();enterApp()}
 async function logout(){if(mode==='firebase')await fb.auth.signOut();forgetMe();location.reload()}
 function openAdmin(){if(me.username!==ADMIN)return;const groups=S.convs.filter(c=>c.type==='group');
@@ -816,11 +820,36 @@ const ICE_SERVERS={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun
 let call=null; // {id,peer,video,role,pc,stream,unsubs:[],timerInt,startedAt,timeoutInt,handled,logDone,convId}
 const handledCalls=new Set();let ringInt=0;
 function callRef(id){return fb.db.collection('calls').doc(id)}
-function ringStart(){ringStop();const beep=()=>{try{if(navigator.vibrate)navigator.vibrate([400,200,400]);
- const ctx=ringStart.ctx||(ringStart.ctx=new (window.AudioContext||window.webkitAudioContext)());
- const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=880;g.gain.value=0.08;
- o.connect(g);g.connect(ctx.destination);o.start();setTimeout(()=>{try{o.stop()}catch(e){}},450)}catch(e){}};
- beep();ringInt=setInterval(beep,1800)}
+// v12 ringtones: built-in WebAudio melodies, preview + saved choice
+const RINGTONES=[
+ {id:'classic',name:'📞 Classic Ring',notes:[[1046,0,.18],[1046,.25,.18],[1046,.5,.35]],wave:'sine',gap:1600},
+ {id:'marimba',name:'🎵 Marimba',notes:[[659,0,.16],[784,.16,.16],[988,.32,.16],[1319,.48,.3],[988,.82,.16],[784,.98,.3]],wave:'triangle',gap:1900},
+ {id:'bell',name:'🔔 Bell',notes:[[1568,0,.5],[1319,.35,.5],[1568,.7,.7]],wave:'sine',gap:2000},
+ {id:'chime',name:'✨ Chime',notes:[[880,0,.25],[1109,.2,.25],[1319,.4,.25],[1760,.6,.5]],wave:'sine',gap:1900},
+ {id:'digital',name:'🤖 Digital',notes:[[880,0,.12],[880,.18,.12],[1175,.36,.12],[880,.54,.12],[1175,.72,.3]],wave:'square',gap:1700},
+ {id:'soft',name:'🌙 Soft',notes:[[523,0,.35],[659,.3,.35],[784,.6,.6]],wave:'sine',gap:2100},
+ {id:'none',name:'🔇 Silent (vibrate only)',notes:[],wave:'sine',gap:1600}];
+function getRingtone(){return localStorage.getItem('sahaab_ringtone')||me?.ringtone||'marimba'}
+function setRingtone(id){localStorage.setItem('sahaab_ringtone',id);if(me)me.ringtone=id}
+let ringCtx=null;
+function audioCtx(){if(!ringCtx)ringCtx=new (window.AudioContext||window.webkitAudioContext)();
+ if(ringCtx.state==='suspended')ringCtx.resume().catch(()=>{});return ringCtx}
+// iOS unlock: first tap anywhere enables sound for later incoming calls
+document.addEventListener('touchend',()=>{try{audioCtx()}catch(e){}},{once:true});
+document.addEventListener('click',()=>{try{audioCtx()}catch(e){}},{once:true});
+function playTone(id){const t=RINGTONES.find(x=>x.id===id)||RINGTONES[1];if(!t.notes.length)return;
+ try{const ctx=audioCtx(),t0=ctx.currentTime+0.02;
+  for(const[f,at,dur]of t.notes){const o=ctx.createOscillator(),g=ctx.createGain();
+   o.type=t.wave;o.frequency.value=f;g.gain.setValueAtTime(0.0001,t0+at);
+   g.gain.exponentialRampToValueAtTime(0.16,t0+at+0.02);
+   g.gain.exponentialRampToValueAtTime(0.0001,t0+at+dur);
+   o.connect(g);g.connect(ctx.destination);o.start(t0+at);o.stop(t0+at+dur+0.05)}}catch(e){}}
+function previewRingtone(){const id=$('ringSel').value;setRingtone(id);
+ if(navigator.vibrate)navigator.vibrate(120);playTone(id)}
+function ringStart(){ringStop();const id=getRingtone();
+ const t=RINGTONES.find(x=>x.id===id)||RINGTONES[1];
+ const beep=()=>{try{if(navigator.vibrate)navigator.vibrate([400,200,400])}catch(e){}playTone(id)};
+ beep();ringInt=setInterval(beep,t.gap)}
 function ringStop(){clearInterval(ringInt);ringInt=0;try{if(navigator.vibrate)navigator.vibrate(0)}catch(e){}}
 function showCall(peer,video,status){$('callOverlay').classList.remove('hidden');
  $('callAvatar').textContent=((user(peer).name||peer)[0]||'?').toUpperCase();
