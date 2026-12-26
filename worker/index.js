@@ -27,7 +27,7 @@ export default {
       const result = await run(env);
       return Response.json(result);
     }
-    return new Response("Sahaab push worker OK. Cron runs every minute; /run triggers manually.", {
+    return new Response("sahaab-push ok", {
       headers: { "content-type": "text/plain" },
     });
   },
@@ -89,8 +89,11 @@ async function run(env) {
       }
     }
 
-    // 2) Mark sent so it is never sent twice (even if no token yet — the
-    //    recipient simply has not enabled notifications on any device).
+    // 2) Mark sent only when delivered, or expired (call 2 min, message
+    //    24h). No-token entries stay queued so they deliver once the
+    //    recipient enables notifications (v16 fix: was dropped forever).
+    const ageMs = Date.now() - (Number(f.created?.integerValue || 0) || Date.now());
+    if (!delivered && ageMs < (kind === "call" ? 120000 : 86400000)) { skipped++; continue; }
     await fetch(`${FIRESTORE}/${doc.name.split("/documents/")[1]}?updateMask.fieldPaths=sent&updateMask.fieldPaths=sentAt&updateMask.fieldPaths=delivered`, {
       method: "PATCH",
       headers: auth,
@@ -104,7 +107,7 @@ async function run(env) {
     });
     sent++;
   }
-  return { ok: true, queueDocs: rows.length, processed: sent, skipped };
+  return { ok: true, sent, queueDocs: rows.length, processed: sent, skipped, reason: sent ? undefined : "no device tokens", at: new Date().toISOString() };
 }
 
 async function sendFcm(auth, token, d) {
@@ -116,6 +119,9 @@ async function sendFcm(auth, token, d) {
         token,
         notification: { title: d.title, body: d.body },
         data: { title: d.title, body: d.body, kind: d.kind, convId: d.convId, callId: d.callId, tag: d.tag },
+        android: { priority: "high", ttl: d.kind === "call" ? "60s" : "86400s",
+          notification: { channel_id: d.kind === "call" ? "sahaab_calls" : "sahaab_messages",
+            tag: d.tag, click_action: "OPEN_CHAT" } },
         webpush: {
           headers: { Urgency: "high", TTL: d.kind === "call" ? "60" : "86400" },
           notification: {

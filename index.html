@@ -171,7 +171,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 15</p></div></section>
+<p class="authver">Sahaab &bull; Version 16</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -316,13 +316,13 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
  }catch(e){err.textContent=e.message||String(e)}}
 async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
- const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{if(key==='messages')s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});S[key]=s.docs.map(d=>({id:d.id,...d.data()}));renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
+ const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{if(key==='messages')s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages')markDelivered();renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
  if(me.username===ADMIN){unsubs.push(db.collection('users').onSnapshot(s=>{S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=true;renderAll();cleanupGhostChats()},e=>console.error('users',e)))}else S.users=[me];
  unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cleanupGhostChats()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
  listenIncomingCalls();
  unsubs.push(db.collection('users').doc(me.username).onSnapshot(async d=>{if(!d.exists)return;
-  const data=d.data();me.blocked=!!data.blocked;
+  const data=d.data();me.blocked=!!data.blocked;if(data.fcmToken)me.fcmToken=data.fcmToken;if(data.fcmTokens)me.fcmTokens=data.fcmTokens;
   if(data.blocked&&me.username!==ADMIN){cleanupCall();alert('This account is blocked by admin @xalume.');
    try{await fb.auth.signOut()}catch(e){}forgetMe();location.reload()}},e=>console.error('me',e)));
  sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
@@ -333,7 +333,9 @@ function enterApp(){entered=true;try{history.replaceState({sahaab:'home'},'')}ca
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
  initPush();heartbeat();if(!window._hbTimer){window._hbTimer=setInterval(heartbeat,30000);setInterval(()=>{renderAll();scheduleMediaCleanup()},60000)}renderAll();scheduleMediaCleanup()}
-async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();const{blocked,blockedAt,blockedBy,...safe}=me;await put('users',safe)}
+async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();
+ if(mode==='firebase'){try{await fb.db.collection('users').doc(me.username).set({lastSeen:me.lastSeen},{merge:true})}catch(e){}}else saveLocal();
+ if(isNativeApp()&&!window.__tokenVerified)saveNativeToken()}
 function user(u){return S.users.find(x=>x.username===u)||{username:u,name:u,lastSeen:0}}
 function isOnline(u){return now()-(user(u).lastSeen||0)<90000}
 function convTitle(c){return c.type==='group'?c.name:c.members.filter(m=>m!==me.username).map(m=>user(m).name||m).join(', ')}
@@ -347,7 +349,7 @@ function lastMsg(c){const ms=convMsgs(c.id).filter(m=>!m.scheduledAt||m.schedule
 function unread(c){return convMsgs(c.id).filter(m=>m.sender!==me.username&&!(m.readBy||[]).includes(me.username)&&(!m.scheduledAt||m.scheduledAt<=now())).length}
 function fmtTime(t){const d=new Date(t);return d.toLocaleDateString([],{day:'numeric',month:'short'})+' '+d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
 function preview(m){if(!m)return'No messages yet';if(m.deleted)return'🚫 Message deleted';if(mediaExpired(m))return mediaLabel(m)+' deleted after 3 days';return{image:'📷 Photo',audio:'🎤 Voice note',file:'📄 '+(m.fileName||'Document'),poll:'📊 '+(m.text||'Poll')}[m.type]||m.text||''}
-function renderAll(){if(!me)return;renderChips();renderList();renderChat()}
+let _renderQueued=false;function renderAll(){if(!me||_renderQueued)return;_renderQueued=true;requestAnimationFrame(()=>{_renderQueued=false;if(!me)return;const m=$('msgs');const nearBottom=!m||m.scrollHeight-m.scrollTop-m.clientHeight<160;renderChips();renderList();renderChat();if(activeId&&nearBottom&&m)m.scrollTop=1e9;markActiveRead()})}
 function renderChips(){$('chips').innerHTML=['All','Unread','Groups','Archived','Starred'].map(f=>`<button class="chip ${filter===f?'on':''}" onclick="filter='${f}';renderAll()">${f}</button>`).join('')}
 function setView(v,el){filter='All';renderAll()}
 function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let cs=S.convs.filter(c=>c.members.includes(me.username)&&!isGhostConv(c)&&!chatHidden(c));
@@ -375,8 +377,7 @@ window.addEventListener('popstate',e=>{if($('modalRoot').innerHTML){closeModal()
  histChat=false;activeId=null;$('main').classList.remove('showchat');renderAll()});
 async function openConv(id){scheduleMediaCleanup();const wasChat=histChat&&activeId===id;activeId=id;
  if(!wasChat){try{history.pushState({sahaab:'chat',id},'');histChat=true}catch(e){}}$('main').classList.add('showchat');const c=S.convs.find(x=>x.id===id);if(!c)return;
- for(const m of convMsgs(id)){if(m.sender!==me.username&&!(m.readBy||[]).includes(me.username)){m.readBy=[...(m.readBy||[]),me.username];await put('messages',m)}}
- renderAll();setTimeout(()=>{$('msgs').scrollTop=1e9},50)}
+ renderAll();markActiveRead();setTimeout(()=>{$('msgs').scrollTop=1e9},50)}
 function backList(){if(histChat){history.back();return}$('main').classList.remove('showchat')}
 function renderChat(){const c=S.convs.find(x=>x.id===activeId);$('noChat').classList.toggle('hidden',!!c);$('chatView').classList.toggle('hidden',!c);if(!c)return;
  $('voiceCallBtn').style.display=c.type==='dm'?'':'none';$('videoCallBtn').style.display=c.type==='dm'?'':'none';
@@ -385,8 +386,25 @@ function renderChat(){const c=S.convs.find(x=>x.id===activeId);$('noChat').class
  $('chatSub').textContent=typing.length?typing.join(', ')+' typing…':c.type==='group'?c.members.map(m=>'@'+m).join(', '):
   (()=>{const o=c.members.find(m=>m!==me.username);return isOnline(o)?'online':'last seen '+(user(o).lastSeen?fmtTime(user(o).lastSeen):'—')})()+(c.disappearHours?` • disappearing ${c.disappearHours}h`:'');
  $('msgs').innerHTML=convMsgs(c.id).map(m=>msgHtml(c,m)).join('')||'<div class="empty">Say hello 👋</div>'}
-function ticks(m){if(m.sender!==me.username)return'';const others=(S.convs.find(c=>c.id===m.convId)?.members||[]).filter(x=>x!==me.username);
- return others.length&&others.every(o=>(m.readBy||[]).includes(o))?' <span style="color:#53bdeb">✓✓</span>':' ✓'}
+let _receiptBusy=false;
+async function markDelivered(){if(mode!=='firebase'||!me||_receiptBusy)return;
+ const todo=S.messages.filter(m=>m.sender!==me.username&&!(m.deliveredTo||[]).includes(me.username)&&(!m.scheduledAt||m.scheduledAt<=now()));
+ if(!todo.length)return;_receiptBusy=true;
+ try{const b=fb.db.batch();todo.slice(0,400).forEach(m=>{m.deliveredTo=[...(m.deliveredTo||[]),me.username];
+  b.update(fb.db.collection('messages').doc(m.id),{deliveredTo:firebase.firestore.FieldValue.arrayUnion(me.username)})});
+  await b.commit()}catch(e){console.warn('delivered',e)}finally{_receiptBusy=false}}
+let _readBusy=false;
+async function markActiveRead(){if(mode!=='firebase'||!me||!activeId||document.hidden||_readBusy)return;
+ const todo=convMsgs(activeId).filter(m=>m.sender!==me.username&&!(m.readBy||[]).includes(me.username));
+ if(!todo.length)return;_readBusy=true;
+ try{const b=fb.db.batch();todo.slice(0,400).forEach(m=>{m.readBy=[...(m.readBy||[]),me.username];m.deliveredTo=[...new Set([...(m.deliveredTo||[]),me.username])];
+  b.update(fb.db.collection('messages').doc(m.id),{readBy:firebase.firestore.FieldValue.arrayUnion(me.username),deliveredTo:firebase.firestore.FieldValue.arrayUnion(me.username)})});
+  await b.commit()}catch(e){console.warn('read',e)}finally{_readBusy=false}}
+function ticks(m){if(m.sender!==me.username)return'';const others=(m.members||S.convs.find(c=>c.id===m.convId)?.members||[]).filter(x=>x!==me.username);
+ if(!others.length)return' ✓';
+ if(others.every(o=>(m.readBy||[]).includes(o)))return' <span style="color:#53bdeb" title="Read">✓✓</span>';
+ if(others.every(o=>(m.deliveredTo||[]).includes(o)||(m.readBy||[]).includes(o)))return' <span title="Delivered">✓✓</span>';
+ return' <span title="Sent">✓</span>'}
 function msgHtml(c,m){const mine=m.sender===me.username;let body='';
  if(m.deleted)body='<i>🚫 This message was deleted</i>';
  else if(mediaExpired(m))body=`<i>${mediaLabel(m)} deleted after 3 days</i>${m.text?'<br>'+esc(m.text):''}`;
@@ -415,10 +433,11 @@ async function addMsg(part){const c=activeConv();if(!c)return;
  if(me.blocked)return alert('This account is blocked by admin @xalume.');
  if(c.type==='dm'){const peer=c.members.find(m=>m!==me.username);
   if(peer&&user(peer).blocked)return alert('@'+peer+' is blocked by admin. You cannot message them.')}const sched=$('schedAt').value?new Date($('schedAt').value).getTime():null;
- const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],reactions:{},starredBy:[],
+ const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],deliveredTo:[me.username],reactions:{},starredBy:[],
   replyTo:replyTo?{id:replyTo.id,text:preview(replyTo),sender:replyTo.sender}:null,scheduledAt:sched&&sched>now()?sched:null,...part};
  if(isMedia(m))m.mediaExpiresAt=(m.scheduledAt||m.created)+MEDIA_TTL;
- S.messages.push(m);await put('messages',m);queuePush(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50)}
+ S.messages.push(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50);
+ await put('messages',m);if(!m.scheduledAt)queuePush(m)}
 async function sendText(){const t=$('composer').value.trim();if(!t)return;$('composer').value='';
  if(editing){const m=S.messages.find(x=>x.id===editing);m.text=t;m.edited=true;editing=null;await put('messages',m);renderAll();return}
  await addMsg({type:'text',text:t})}
@@ -537,8 +556,8 @@ function forwardMsg(id){const cs=S.convs.filter(c=>c.members.includes(me.usernam
  <button class="ghost" style="width:100%;margin-top:10px" onclick="closeModal()">Cancel</button>`)}
 async function doForward(id,convId){const src=S.messages.find(m=>m.id===id);const c=S.convs.find(x=>x.id===convId);if(!src||!c)return;
  if(mediaExpired(src)){closeModal();return alert(mediaLabel(src)+' was deleted after 3 days and cannot be forwarded.')} 
- const m={...src,id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],forwarded:true,replyTo:null,scheduledAt:null,reactions:{},starredBy:[],mediaDeleted:false,mediaDeletedAt:null,mediaExpiresAt:isMedia(src)?now()+MEDIA_TTL:null};
- S.messages.push(m);await put('messages',m);closeModal();selectedMsg=null;renderAll();alert('↪ Forwarded to '+convTitle(c))}
+ const m={...src,id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],deliveredTo:[me.username],deletedFor:[],forwarded:true,replyTo:null,scheduledAt:null,reactions:{},starredBy:[],mediaDeleted:false,mediaDeletedAt:null,mediaExpiresAt:isMedia(src)?now()+MEDIA_TTL:null};
+ S.messages.push(m);await put('messages',m);queuePush(m);closeModal();selectedMsg=null;renderAll();alert('↪ Forwarded to '+convTitle(c))}
 async function doForwardUser(id,u){let c=S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
  if(!c){c={id:'dm_'+[me.username,u].sort().join('_'),type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
   S.convs.push(c);await put('convs',c)}await doForward(id,c.id)}
@@ -713,7 +732,8 @@ function openProfile(){modal(`<h2>Profile</h2><div class="avatar" style="width:7
  <div class="grid2" style="margin-top:10px"><button class="ghost" onclick="document.body.classList.toggle('light')">Light / Dark</button>
  <button class="danger" onclick="logout()">Logout</button></div>`)}
 async function saveProfile(){setRingtone($('ringSel').value);me.name=$('profName').value.trim()||me.username;me.about=$('profAbout').value.trim();
- const u=S.users.find(x=>x.username===me.username);if(u)Object.assign(u,me);await put('users',me);closeModal();enterApp()}
+ const u=S.users.find(x=>x.username===me.username);if(u)Object.assign(u,me);
+ if(mode==='firebase')await fb.db.collection('users').doc(me.username).set({name:me.name,about:me.about,ringtone:me.ringtone||''},{merge:true});else saveLocal();closeModal();renderAll();pushStatusRefresh()}
 async function logout(){if(mode==='firebase')await fb.auth.signOut();forgetMe();location.reload()}
 function openAdmin(){if(me.username!==ADMIN)return;const groups=S.convs.filter(c=>c.type==='group');
  modal(`<h2>🛡 Admin Panel — @xalume</h2>
@@ -1006,16 +1026,18 @@ let swReg=null,pushInitDone=false;
 function isNativeApp(){try{return !!(window.SahaabNative&&(window.SahaabNative.getPlatform||window.SahaabNative.getFcmToken))}catch(e){return false}}
 function nativeToken(){try{return (window.SahaabNativeToken||(window.SahaabNative&&window.SahaabNative.getFcmToken&&window.SahaabNative.getFcmToken())||'')}catch(e){return window.SahaabNativeToken||''}}
 async function saveNativeToken(token){
- token=token||nativeToken();if(!token)return false;
- window.SahaabNativeToken=token;
- if(me){me.fcmToken=token;
-  if(mode==='firebase'&&fb&&fb.db){try{await fb.db.collection('users').doc(me.username).set(
+ token=token||nativeToken();if(!token||!me||mode!=='firebase'||!fb||!fb.db)return false;
+ window.SahaabNativeToken=token;me.fcmToken=token;
+ try{await fb.db.collection('users').doc(me.username).set(
    {fcmToken:token,fcmTokens:firebase.firestore.FieldValue.arrayUnion(token),
-    pushEnabledAt:now(),pushPlatform:'Android app (native FCM)'},{merge:true})}catch(e){console.warn('native token save',e)}}}
- pushStatusRefresh();return true}
+    pushEnabledAt:now(),pushPlatform:'Android app (native FCM)'},{merge:true});
+  const d=await fb.db.collection('users').doc(me.username).get();
+  const ok=d.exists&&((d.data().fcmTokens||[]).includes(token)||d.data().fcmToken===token);
+  window.__tokenVerified=ok;if(ok)me.fcmTokens=d.data().fcmTokens||[token];
+  pushStatusRefresh();return ok}catch(e){console.warn('native token save',e);window.__tokenVerified=false;pushStatusRefresh();return false}}
 window.onSahaabNativeToken=function(token){saveNativeToken(token)};
 function pushStatusText(){
- if(isNativeApp())return nativeToken()||me?.fcmToken?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':'✅ Android app detected. Connecting notifications… reopen Sahaab if this stays.';
+ if(isNativeApp())return window.__tokenVerified?'✅ Notifications ON (Android app). This device is connected for message & call alerts.':'⏳ Connecting notifications… keep Sahaab open a few seconds.';
  if(!('Notification' in window))return 'Notifications are not supported in this browser. On iPhone, add Sahaab to Home Screen first (iOS 16.4+).';
  if(Notification.permission==='granted')return me?.fcmToken?'✅ Notifications ON for this device.':'✅ Permission allowed. Tap Enable to finish connecting this device.';
  if(Notification.permission==='denied')return '❌ Notifications blocked. Allow them in phone/browser site settings, then tap Enable.';
@@ -1029,7 +1051,9 @@ async function initPush(){
  if(pushInitDone)return;pushInitDone=true;
  if(isNativeApp()){ // native FCM handles alerts; no Web Push banner/SW needed
   await saveNativeToken();
-  let tries=0;const iv=setInterval(async()=>{tries++;if(await saveNativeToken()||tries>15)clearInterval(iv)},2000);
+  let tries=0;const iv=setInterval(async()=>{tries++;if(await saveNativeToken()||tries>60)clearInterval(iv)},3000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!window.__tokenVerified)saveNativeToken()});
+  window.addEventListener('focus',()=>{if(!window.__tokenVerified)saveNativeToken()});
   const q=new URLSearchParams(location.search).get('chat');
   if(q)setTimeout(()=>{if(S.convs.some(c=>c.id===q))openConv(q)},1200);
   return}
@@ -1066,7 +1090,7 @@ async function enableNotifications(manual){
     if(token&&me){me.fcmToken=token;
      await fb.db.collection('users').doc(me.username).set(
       {fcmToken:token,fcmTokens:firebase.firestore.FieldValue.arrayUnion(token),
-       pushEnabledAt:now(),pushPlatform:navigator.userAgent.slice(0,120)},{merge:true});
+       pushEnabledAt:now(),pushPlatform:navigator.userAgent.slice(0,120)},{merge:true});window.__tokenVerified=true;
      if(manual)alert('✅ Notifications ON. This device is connected for message & call alerts.')}
    }else if(manual)alert('✅ Notification permission ON.\n\nOne setup step is still needed for closed-app alerts (Web Push key). Alerts will show while Sahaab is open in background until then.')}
   else if(manual)alert('✅ Notifications ON for this device.');
