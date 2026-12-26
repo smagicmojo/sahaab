@@ -55,7 +55,7 @@ body.light input,body.light textarea,body.light select{background:#fff;color:#11
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume</p></div></section>
+<p class="muted">Admin: @xalume • v3</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -96,6 +96,7 @@ async function hash(s){const b=await crypto.subtle.digest('SHA-256',new TextEnco
 function loadLocal(){try{S=JSON.parse(localStorage.getItem('sahaab_db_v1'))||S}catch(e){} }
 function saveLocal(){if(mode==='local')localStorage.setItem('sahaab_db_v1',JSON.stringify(S))}
 loadLocal();
+async function clearDevice(){try{if(fb)await fb.auth.signOut()}catch(e){}localStorage.removeItem('sahaab_db_v1');sessionStorage.removeItem('sahaab_me');location.reload()}
 function authTab(t){authMode=t;$('tabLogin').classList.toggle('on',t==='login');$('tabReg').classList.toggle('on',t==='reg');$('nameWrap').classList.toggle('hidden',t==='login');$('authBtn').textContent=t==='login'?'Login':'Create account';checkUserHint()}
 function cleanUser(v){return v.trim().toLowerCase().replace(/^@/,'').replace(/[^a-z0-9_]/g,'')}
 function checkUserHint(){const u=cleanUser($('authUser').value);const h=$('userHint');if(!u){h.textContent='';return}
@@ -113,10 +114,10 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
      // failed): same PIN signs back in and finishes creating the profile.
      try{cred=await fb.auth.signInWithEmailAndPassword(email,pass)}
      catch(e2){throw new Error('Username @'+u+' is already used')}}
-    const uid=cred.user.uid,ref=fb.db.collection('users').doc(u),d=await ref.get();
+    const uid=cred.user.uid,ref=fb.db.collection('users').doc(u);let d;try{d=await ref.get()}catch(e){throw new Error('Profile check denied: '+e.message)}
     if(d.exists&&d.data().uid&&d.data().uid!==uid)throw new Error('Username @'+u+' is already used');
     const user={username:u,uid,name:d.exists?(d.data().name||name):name,about:d.exists?(d.data().about||'Hey, I am on Sahaab'):'Hey, I am on Sahaab',lastSeen:now(),joined:d.exists?(d.data().joined||now()):now()};
-    await ref.set(user,{merge:true});me=user;}
+    try{await ref.set(user,{merge:true})}catch(e){throw new Error('Profile create denied: '+e.message)}me=user;}
    else{let cred;try{cred=await fb.auth.signInWithEmailAndPassword(email,pass)}catch(e){throw new Error('Wrong username or PIN')}
     const d=await fb.db.collection('users').doc(u).get();me=d.exists?{uid:cred.user.uid,...d.data()}:{username:u,uid:cred.user.uid,name:u,about:'',lastSeen:now(),joined:now()};
     if(!d.exists||!d.data().uid)await fb.db.collection('users').doc(u).set(me,{merge:true});}
