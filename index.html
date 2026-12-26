@@ -139,6 +139,16 @@ input,textarea,select{max-width:100%;font-size:16px}
 .callbtn.accept{background:#00a884;width:68px;height:68px;font-size:30px;animation:recpulse 1.2s infinite}
 .calllbl{font-size:11px;color:#d1d7db;text-align:center;margin-top:5px}
 .callcol{display:flex;flex-direction:column;align-items:center}
+
+/* Delete options + swipe v10 */
+.swiperow{position:relative;overflow:hidden;border-bottom:1px solid #ffffff08;background:#111b21}
+.swiperow .row{position:relative;z-index:2;background:#111b21;border-bottom:0;transition:transform .18s;touch-action:pan-y}
+.swipeacts{position:absolute;top:0;right:0;bottom:0;display:flex;z-index:1}
+.swipeacts button{border-radius:0;width:72px;font-size:12px;padding:4px}
+.swipeacts .sw-pin{background:#2563eb}.swipeacts .sw-arch{background:#475569}.swipeacts .sw-del{background:#b3261e}
+.msg{touch-action:pan-y;transition:transform .15s}
+.msg .swipereply{position:absolute;left:-34px;top:50%;transform:translateY(-50%);opacity:0;font-size:20px}
+body.light .swiperow,body.light .swiperow .row{background:#fff}
 </style></head><body>
 <section id="auth"><div class="card"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
 <p class="muted">Your small-team messenger.<br>Username + PIN. No phone number.</p>
@@ -149,7 +159,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v9</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="muted">Admin: @xalume • v10</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -199,7 +209,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9), now=()=>Date.now();
 const ADMIN='xalume'; let mode='local', fb=null, authMode='login', me=null, activeId=null, filter='All', replyTo=null, editing=null, selectedMsg=null, recorder=null, recChunks=[], typingTimer=0, unsubs=[];
-let S={users:[],convs:[],messages:[],statuses:[],tasks:[]};
+let S={users:[],convs:[],messages:[],statuses:[],tasks:[]};let usersLoaded=false;
 const cfg=window.SAHAAB_FIREBASE_CONFIG||{}; const hasFb=!!(cfg.apiKey&&cfg.projectId);
 if(hasFb){try{firebase.initializeApp(cfg);fb={auth:firebase.auth(),db:firebase.firestore()};mode='firebase'}catch(e){console.error(e)}}
 $('authBanner').textContent=mode==='firebase'?'Team sync ON':'Local Mode — testing on this device only. Connect Firebase in config.js for team sync.';
@@ -267,8 +277,8 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
 async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
  const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{S[key]=s.docs.map(d=>({id:d.id,...d.data()}));renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
- if(me.username===ADMIN)sub(db.collection('users'),'users');else S.users=[me];
- unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll()},e=>console.error('convs',e)));
+ if(me.username===ADMIN){unsubs.push(db.collection('users').onSnapshot(s=>{S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=true;renderAll();cleanupGhostChats()},e=>console.error('users',e)))}else S.users=[me];
+ unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cleanupGhostChats()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
  listenIncomingCalls();
  unsubs.push(db.collection('users').doc(me.username).onSnapshot(async d=>{if(!d.exists)return;
@@ -287,7 +297,12 @@ async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(
 function user(u){return S.users.find(x=>x.username===u)||{username:u,name:u,lastSeen:0}}
 function isOnline(u){return now()-(user(u).lastSeen||0)<90000}
 function convTitle(c){return c.type==='group'?c.name:c.members.filter(m=>m!==me.username).map(m=>user(m).name||m).join(', ')}
-function convMsgs(id){const c=S.convs.find(x=>x.id===id);return S.messages.filter(m=>m.convId===id&&(!m.scheduledAt||m.scheduledAt<=now()||m.sender===me.username)&&(!c?.disappearHours||now()-m.created<c.disappearHours*3600e3)).sort((a,b)=>a.created-b.created)}
+function convMsgs(id){const c=S.convs.find(x=>x.id===id);const cleared=c?.chatDeletedAt?.[me.username]||0;
+ return S.messages.filter(m=>m.convId===id&&!(m.deletedFor||[]).includes(me.username)&&m.created>cleared&&(!m.scheduledAt||m.scheduledAt<=now()||m.sender===me.username)&&(!c?.disappearHours||now()-m.created<c.disappearHours*3600e3)).sort((a,b)=>a.created-b.created)}
+function isGhostConv(c){if(c.type!=='dm')return false;const other=c.members.find(m=>m!==me.username);
+ return !other||(me.username===ADMIN&&usersLoaded&&!S.users.some(u=>u.username===other))}
+function chatHidden(c){const t=c.chatDeletedAt?.[me.username];if(!t)return false;
+ return !S.messages.some(m=>m.convId===c.id&&m.created>t&&!(m.deletedFor||[]).includes(me.username))}
 function lastMsg(c){const ms=convMsgs(c.id).filter(m=>!m.scheduledAt||m.scheduledAt<=now());return ms[ms.length-1]}
 function unread(c){return convMsgs(c.id).filter(m=>m.sender!==me.username&&!(m.readBy||[]).includes(me.username)&&(!m.scheduledAt||m.scheduledAt<=now())).length}
 function fmtTime(t){const d=new Date(t);return d.toLocaleDateString([],{day:'numeric',month:'short'})+' '+d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}
@@ -295,19 +310,24 @@ function preview(m){if(!m)return'No messages yet';if(m.deleted)return'🚫 Messa
 function renderAll(){if(!me)return;renderChips();renderList();renderChat()}
 function renderChips(){$('chips').innerHTML=['All','Unread','Groups','Archived','Starred'].map(f=>`<button class="chip ${filter===f?'on':''}" onclick="filter='${f}';renderAll()">${f}</button>`).join('')}
 function setView(v,el){filter='All';renderAll()}
-function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let cs=S.convs.filter(c=>c.members.includes(me.username));
+function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let cs=S.convs.filter(c=>c.members.includes(me.username)&&!isGhostConv(c)&&!chatHidden(c));
  if(filter==='Unread')cs=cs.filter(c=>unread(c)>0);if(filter==='Groups')cs=cs.filter(c=>c.type==='group');
  if(filter==='Archived')cs=cs.filter(c=>(c.archivedBy||[]).includes(me.username));else if(filter!=='Starred')cs=cs.filter(c=>!(c.archivedBy||[]).includes(me.username));
  cs.sort((a,b)=>((b.pinnedBy||[]).includes(me.username)-((a.pinnedBy||[]).includes(me.username)))||((lastMsg(b)?.created||b.created)-(lastMsg(a)?.created||a.created)));
  let html='';
- if(filter==='Starred'){const ms=S.messages.filter(m=>(m.starredBy||[]).includes(me.username)&&(!q||(m.text||'').toLowerCase().includes(q)));
+ if(filter==='Starred'){const ms=S.messages.filter(m=>(m.starredBy||[]).includes(me.username)&&!(m.deletedFor||[]).includes(me.username)&&(!q||(m.text||'').toLowerCase().includes(q)));
   html=ms.map(m=>`<div class="row" onclick="openConv('${m.convId}')"><div class="avatar">★</div><div class="grow"><div class="title">${esc(preview(m))}</div><div class="sub">@${esc(m.sender)} • ${fmtTime(m.created)}</div></div></div>`).join('')||'<div class="empty">No starred messages</div>';}
  else{const msgHits=q?S.messages.filter(m=>c=>true):[]; // message search shown below chats
   html=cs.filter(c=>!q||convTitle(c).toLowerCase().includes(q)||c.members.join(' ').includes(q)||convMsgs(c.id).some(m=>(m.text||'').toLowerCase().includes(q)))
   .map(c=>{const m=lastMsg(c),u=unread(c),other=c.type==='dm'?c.members.find(x=>x!==me.username):null;
-   return`<div class="row ${c.id===activeId?'on':''}" onclick="openConv('${c.id}')"><div class="avatar">${esc(convTitle(c)[0]||'?')}${other&&isOnline(other)?'<span class="dot"></span>':''}</div>
+   return`<div class="swiperow"><div class="swipeacts">
+   <button class="sw-pin" onclick="event.stopPropagation();toggleConvFlag('${c.id}','pinnedBy')">📌<br>${(c.pinnedBy||[]).includes(me.username)?'Unpin':'Pin'}</button>
+   <button class="sw-arch" onclick="event.stopPropagation();toggleConvFlag('${c.id}','archivedBy')">🗄️<br>${(c.archivedBy||[]).includes(me.username)?'Unarchive':'Archive'}</button>
+   <button class="sw-del" onclick="event.stopPropagation();chatMenu('${c.id}')">🗑<br>Delete</button></div>
+   <div class="row ${c.id===activeId?'on':''}" data-conv="${c.id}" onclick="rowClick(event,'${c.id}')" oncontextmenu="chatMenu(event,'${c.id}')"
+    ontouchstart="chatTouchStart(event,'${c.id}')" ontouchmove="chatTouchMove(event)" ontouchend="chatTouchEnd(event)"><div class="avatar">${esc(convTitle(c)[0]||'?')}${other&&isOnline(other)?'<span class="dot"></span>':''}</div>
    <div class="grow"><div class="title">${(c.pinnedBy||[]).includes(me.username)?'📌 ':''}${esc(convTitle(c))} ${(c.mutedBy||[]).includes(me.username)?'🔇':''}</div>
-   <div class="sub">${esc(preview(m))}</div></div><div style="text-align:right"><div class="sub">${m?fmtTime(m.created):''}</div>${u?`<span class="badge">${u}</span>`:''}</div></div>`}).join('')
+   <div class="sub">${esc(preview(m))}</div></div><div style="text-align:right"><div class="sub">${m?fmtTime(m.created):''}</div>${u?`<span class="badge">${u}</span>`:''}</div></div></div>`}).join('')
   ||'<div class="empty">No chats yet<br><br><button onclick="openNewChat()">Start a chat</button></div>';}
  $('chatList').innerHTML=html}
 let histChat=false;
@@ -337,7 +357,7 @@ function msgHtml(c,m){const mine=m.sender===me.username;let body='';
   body=`<b>📊 ${esc(m.text)}</b>`+m.poll.options.map((o,i)=>`<div style="margin-top:8px"><button class="ghost small" style="width:100%;text-align:left" onclick="vote('${m.id}',${i})">${o.votes.includes(me.username)?'✓ ':''}${esc(o.text)} • ${o.votes.length}</button><div class="pollbar"><i style="width:${o.votes.length/tot*100}%"></i></div></div>`).join('')}
  else body=esc(m.text).replace(/\n/g,'<br>');
  const reacts=Object.entries(m.reactions||{}).filter(([,v])=>v.length).map(([e,v])=>`<span class="react">${e} ${v.length}</span>`).join(' ');
- return`<div class="msg ${mine?'me':''} ${selectedMsg===m.id?'sel':''}" onclick="selectedMsg=selectedMsg==='${m.id}'?null:'${m.id}';renderChat()" oncontextmenu="msgMenu(event,'${m.id}')" ontouchstart="lpStart(event,'${m.id}')" ontouchend="lpEnd()" ontouchmove="lpEnd()">
+ return`<div class="msg ${mine?'me':''} ${selectedMsg===m.id?'sel':''}" data-msg="${m.id}" onclick="msgClick('${m.id}')" oncontextmenu="msgMenu(event,'${m.id}')" ontouchstart="lpStart(event,'${m.id}')" ontouchend="lpEnd(event,'${m.id}')" ontouchmove="lpMove(event,'${m.id}')"><span class="swipereply">↩</span>
  ${c.type==='group'&&!mine?`<div class="sub" style="color:#00e5a0">@${esc(m.sender)}</div>`:''}
  ${m.replyTo?`<div class="quote">${esc(m.replyTo.text||'Message')}</div>`:''}${m.forwarded?'<div class="sub">↪ Forwarded</div>':''}
  <div>${body}</div>${reacts}
@@ -347,7 +367,8 @@ function msgHtml(c,m){const mine=m.sender===me.username;let body='';
  <button onclick="starMsg('${m.id}')">${(m.starredBy||[]).includes(me.username)?'Unstar':'Star'}</button>
  <button onclick="translateMsg('${m.id}')">Translate</button>
  ${mine&&m.type==='text'?`<button onclick="editMsg('${m.id}')">Edit</button>`:''}
- ${mine||me.username===ADMIN?`<button onclick="deleteMsg('${m.id}')">Delete</button>`:''}</div>
+ <button onclick="deleteMsgForMe('${m.id}')">🗑 Delete for me</button>
+ ${mine||me.username===ADMIN?`<button onclick="deleteMsg('${m.id}')">🗑 Delete for everyone</button>`:''}</div>
  <div class="meta">${m.scheduledAt&&m.scheduledAt>now()?'⏰ '+fmtTime(m.scheduledAt):fmtTime(m.created)}${m.edited?' • edited':''}${ticks(m)}</div></div>`}
 function activeConv(){return S.convs.find(c=>c.id===activeId)}
 async function addMsg(part){const c=activeConv();if(!c)return;
@@ -378,13 +399,86 @@ async function reactMsg(id,e){const m=S.messages.find(x=>x.id===id);m.reactions=
 async function starMsg(id){const m=S.messages.find(x=>x.id===id);m.starredBy=m.starredBy||[];
  m.starredBy=m.starredBy.includes(me.username)?m.starredBy.filter(x=>x!==me.username):[...m.starredBy,me.username];await put('messages',m);renderAll()}
 function editMsg(id){const m=S.messages.find(x=>x.id===id);editing=id;$('composer').value=m.text;$('composer').focus()}
-async function deleteMsg(id){if(!confirm('Delete this message for everyone?'))return;const m=S.messages.find(x=>x.id===id);
- m.deleted=true;m.text='';m.data='';await put('messages',m);renderAll()}
+async function deleteMsgForMe(id){const m=S.messages.find(x=>x.id===id);if(!m)return;
+ m.deletedFor=[...new Set([...(m.deletedFor||[]),me.username])];selectedMsg=null;await put('messages',m);renderAll()}
+async function deleteMsg(id){const m=S.messages.find(x=>x.id===id);if(!m)return;
+ if(m.sender!==me.username&&me.username!==ADMIN)return alert('Only the sender or admin can delete for everyone.');
+ if(!confirm('Delete this message for everyone permanently? It will be removed from Sahaab data.'))return;
+ S.messages=S.messages.filter(x=>x.id!==id);selectedMsg=null;await delDoc('messages',id);renderAll()}
+// Chat delete / swipe / long-press v10
+let chatLpTimer=0,chatSwipe=null,suppressRowClick=false,openSwipeId=null;
+function rowClick(e,id){if(suppressRowClick){suppressRowClick=false;return}
+ if(openSwipeId&&openSwipeId!==id){closeSwipes();return}openConv(id)}
+function closeSwipes(){openSwipeId=null;document.querySelectorAll('.swiperow .row').forEach(r=>r.style.transform='')}
+function chatTouchStart(e,id){const t=e.touches[0];chatSwipe={id,x:t.clientX,y:t.clientY,dx:0,moved:false,el:e.currentTarget};
+ clearTimeout(chatLpTimer);chatLpTimer=setTimeout(()=>{if(chatSwipe&&!chatSwipe.moved){suppressRowClick=true;
+  if(navigator.vibrate)navigator.vibrate(30);chatMenu(id)}},550)}
+function chatTouchMove(e){if(!chatSwipe)return;const t=e.touches[0],dx=t.clientX-chatSwipe.x,dy=t.clientY-chatSwipe.y;
+ if(Math.abs(dx)>10&&Math.abs(dx)>Math.abs(dy)){chatSwipe.moved=true;clearTimeout(chatLpTimer);
+  chatSwipe.dx=Math.max(-216,Math.min(0,dx));chatSwipe.el.style.transition='none';
+  chatSwipe.el.style.transform='translateX('+chatSwipe.dx+'px)'}}
+function chatTouchEnd(e){clearTimeout(chatLpTimer);if(!chatSwipe)return;const{el,dx,id,moved}=chatSwipe;chatSwipe=null;
+ el.style.transition='';if(moved){suppressRowClick=true;
+  if(dx<-70){closeSwipes();openSwipeId=id;el.style.transform='translateX(-216px)'}
+  else{el.style.transform='';if(openSwipeId===id)openSwipeId=null}}}
+async function toggleConvFlag(id,key){const c=S.convs.find(x=>x.id===id);if(!c)return;
+ c[key]=c[key]||[];c[key]=c[key].includes(me.username)?c[key].filter(x=>x!==me.username):[...c[key],me.username];
+ closeSwipes();await put('convs',c);renderAll()}
+function chatMenu(a,b){const id=b||a;if(a&&a.preventDefault)a.preventDefault();const c=S.convs.find(x=>x.id===id);if(!c)return;
+ const permanent=me.username===ADMIN||(c.type==='group'&&canManage(c));
+ modal(`<h2>${esc(convTitle(c)||'Chat')}</h2>
+ <button class="menubtn" onclick="closeModal();toggleConvFlag('${id}','pinnedBy')">📌&ensp;${(c.pinnedBy||[]).includes(me.username)?'Unpin chat':'Pin chat'}</button>
+ <button class="menubtn" onclick="closeModal();toggleConvFlag('${id}','archivedBy')">🗄️&ensp;${(c.archivedBy||[]).includes(me.username)?'Unarchive chat':'Archive chat'}</button>
+ <button class="menubtn" onclick="closeModal();toggleConvFlag('${id}','mutedBy')">🔇&ensp;${(c.mutedBy||[]).includes(me.username)?'Unmute':'Mute'}</button>
+ <button class="menubtn" style="color:#ff8a80" onclick="closeModal();deleteChatForMe('${id}')">🗑&ensp;Delete chat for me</button>
+ ${permanent?`<button class="menubtn" style="color:#ff8a80" onclick="closeModal();deleteChatEveryone('${id}')">🗑&ensp;Delete chat for everyone (permanent)</button>`:''}
+ <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`)}
+async function deleteChatForMe(id){const c=S.convs.find(x=>x.id===id);if(!c)return;
+ if(!confirm('Delete this chat for you? Messages will be hidden from your phone.'))return;
+ c.chatDeletedAt={...(c.chatDeletedAt||{}),[me.username]:now()};closeSwipes();
+ if(activeId===id){activeId=null;$('main').classList.remove('showchat')}
+ await put('convs',c);renderAll()}
+async function deleteConvData(id){ // permanent: conv + messages + tasks
+ if(mode==='firebase'){const db=fb.db;
+  for(const coll of['messages','tasks']){const snap=await db.collection(coll).where('convId','==',id).get();
+   await batchDelete(snap.docs.map(d=>d.ref))}
+  await db.collection('convs').doc(id).delete();
+ }else{S.messages=S.messages.filter(m=>m.convId!==id);S.tasks=S.tasks.filter(t=>t.convId!==id);
+  S.convs=S.convs.filter(c=>c.id!==id);saveLocal()}
+ S.messages=S.messages.filter(m=>m.convId!==id);S.tasks=S.tasks.filter(t=>t.convId!==id);
+ S.convs=S.convs.filter(c=>c.id!==id)}
+async function deleteChatEveryone(id){const c=S.convs.find(x=>x.id===id);if(!c)return;
+ if(me.username!==ADMIN&&!(c.type==='group'&&canManage(c)))return alert('Only admin can delete this chat for everyone.');
+ if(!confirm('Delete this chat and all its messages for everyone permanently?'))return;
+ closeSwipes();if(activeId===id){activeId=null;$('main').classList.remove('showchat')}
+ await deleteConvData(id);renderAll()}
+async function batchDelete(refs){if(mode!=='firebase'||!refs.length)return;
+ for(let i=0;i<refs.length;i+=400){const b=fb.db.batch();refs.slice(i,i+400).forEach(r=>b.delete(r));await b.commit()}}
+let ghostCleanupRunning=false;
+async function cleanupGhostChats(){if(me?.username!==ADMIN||!usersLoaded||ghostCleanupRunning)return;
+ const ghosts=S.convs.filter(c=>isGhostConv(c));if(!ghosts.length)return;ghostCleanupRunning=true;
+ try{for(const c of ghosts){if(activeId===c.id){activeId=null;$('main').classList.remove('showchat')}
+   await deleteConvData(c.id)}renderAll()}catch(e){console.error('ghost cleanup',e)}
+ finally{ghostCleanupRunning=false}}
 function copyMsg(id){const m=S.messages.find(x=>x.id===id);const t=m.type==='text'?m.text:preview(m);
  if(navigator.clipboard)navigator.clipboard.writeText(t).then(()=>alert('Copied'));else prompt('Copy:',t)}
-let lpTimer=0,lpFired=false;
-function lpStart(e,id){lpFired=false;clearTimeout(lpTimer);lpTimer=setTimeout(()=>{lpFired=true;if(navigator.vibrate)navigator.vibrate(30);msgMenu(e,id)},550)}
-function lpEnd(){clearTimeout(lpTimer)}
+let lpTimer=0,lpFired=false,msgSwipe=null,suppressMsgClick=false;
+function msgClick(id){if(suppressMsgClick){suppressMsgClick=false;return}
+ selectedMsg=selectedMsg===id?null:id;renderChat()}
+function lpStart(e,id){lpFired=false;const t=e.touches?.[0];
+ msgSwipe=t?{id,x:t.clientX,y:t.clientY,dx:0,moved:false,el:e.currentTarget}:null;
+ clearTimeout(lpTimer);lpTimer=setTimeout(()=>{if(msgSwipe&&msgSwipe.moved)return;
+  lpFired=true;suppressMsgClick=true;if(navigator.vibrate)navigator.vibrate(30);msgMenu(e,id)},550)}
+function lpMove(e,id){if(!msgSwipe||msgSwipe.id!==id)return;const t=e.touches[0];
+ const dx=t.clientX-msgSwipe.x,dy=t.clientY-msgSwipe.y;
+ if(dx>10&&dx>Math.abs(dy)){msgSwipe.moved=true;clearTimeout(lpTimer);
+  msgSwipe.dx=Math.min(80,dx);msgSwipe.el.style.transition='none';
+  msgSwipe.el.style.transform='translateX('+msgSwipe.dx+'px)';
+  const ic=msgSwipe.el.querySelector('.swipereply');if(ic)ic.style.opacity=msgSwipe.dx>45?'1':'0.4'}}
+function lpEnd(e,id){clearTimeout(lpTimer);if(!msgSwipe)return;const{el,dx,moved}=msgSwipe;msgSwipe=null;
+ el.style.transition='';el.style.transform='';
+ const ic=el.querySelector('.swipereply');if(ic)ic.style.opacity='0';
+ if(moved){suppressMsgClick=true;if(dx>55){if(navigator.vibrate)navigator.vibrate(20);startReply(id)}}}
 function msgMenu(e,id){if(e&&e.preventDefault)e.preventDefault();const m=S.messages.find(x=>x.id===id);if(!m)return;selectedMsg=id;const mine=m.sender===me.username;
  modal(`<div class="menurow">${['❤️','👍','😂','😮','🙏','🔥'].map(x=>`<button onclick="reactMsg('${id}','${x}');closeModal()">${x}</button>`).join('')}</div>
  <button class="menubtn" onclick="closeModal();startReply('${id}')">↩&ensp;Reply</button>
@@ -393,7 +487,8 @@ function msgMenu(e,id){if(e&&e.preventDefault)e.preventDefault();const m=S.messa
  <button class="menubtn" onclick="starMsg('${id}');closeModal()">★&ensp;${(m.starredBy||[]).includes(me.username)?'Unstar':'Star'}</button>
  <button class="menubtn" onclick="closeModal();translateMsg('${id}')">🌐&ensp;Translate</button>
  ${mine&&m.type==='text'?`<button class="menubtn" onclick="closeModal();editMsg('${id}')">✎&ensp;Edit</button>`:''}
- ${mine||me.username===ADMIN?`<button class="menubtn" style="color:#ff8a80" onclick="closeModal();deleteMsg('${id}')">🗑&ensp;Delete</button>`:''}
+ <button class="menubtn" style="color:#ff8a80" onclick="closeModal();deleteMsgForMe('${id}')">🗑&ensp;Delete for me</button>
+ ${mine||me.username===ADMIN?`<button class="menubtn" style="color:#ff8a80" onclick="closeModal();deleteMsg('${id}')">🗑&ensp;Delete for everyone</button>`:''}
  <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`)}
 function forwardMsg(id){const cs=S.convs.filter(c=>c.members.includes(me.username));
  modal(`<h2>↪ Forward to</h2>${cs.map(c=>`<div class="item"><div class="avatar">${esc(convTitle(c)[0]||'?')}</div>
@@ -521,6 +616,8 @@ async function chatOptions(){const c=activeConv();if(!c)return;const tgl=async(k
  <button class="ghost" onclick="openChatInfo()">Info / members</button></div>
  <label>Disappearing messages</label><select id="disSel"><option value="0">Off</option><option value="24">24 hours</option><option value="168">7 days</option><option value="2160">90 days</option></select>
  <button style="width:100%;margin-top:12px" onclick="setDisappear()">Save</button>
+ <button class="danger" style="width:100%;margin-top:10px" onclick="closeModal();deleteChatForMe('${c.id}')">🗑 Delete chat for me</button>
+ ${me.username===ADMIN||(c.type==='group'&&canManage(c))?`<button class="danger" style="width:100%;margin-top:8px" onclick="closeModal();deleteChatEveryone('${c.id}')">🗑 Delete chat for everyone (permanent)</button>`:''}
  <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`);$('disSel').value=String(c.disappearHours||0)}
 async function setDisappear(){const c=activeConv();c.disappearHours=Number($('disSel').value)||0;await put('convs',c);closeModal();renderAll()}
 function canManage(c){return me.username===ADMIN||(c.admins||[]).includes(me.username)}
@@ -545,10 +642,7 @@ async function addMemberExact(){const c=activeConv(),u=cleanUser($('addMemberUse
 async function removeMember(u){const c=activeConv();c.members=c.members.filter(m=>m!==u);c.admins=(c.admins||[]).filter(m=>m!==u);
  for(const m of S.messages.filter(m=>m.convId===c.id&&m.members.includes(u))){m.members=m.members.filter(x=>x!==u);await put('messages',m)}await saveConv(c)}
 async function toggleGroupAdmin(u){const c=activeConv();c.admins=c.admins||[];c.admins=c.admins.includes(u)?c.admins.filter(m=>m!==u):[...c.admins,u];await saveConv(c)}
-async function deleteGroup(){const c=activeConv();if(!confirm('Delete this group and all its messages?'))return;
- for(const m of S.messages.filter(m=>m.convId===c.id))await delDoc('messages',m.id);
- S.messages=S.messages.filter(m=>m.convId!==c.id);S.convs=S.convs.filter(x=>x.id!==c.id);await delDoc('convs',c.id);
- activeId=null;closeModal();backList();renderAll()}
+async function deleteGroup(){const c=activeConv();if(!c)return;closeModal();await deleteChatEveryone(c.id);backList()}
 function openStatus(){const list=S.statuses.filter(s=>now()-s.created<24*3600e3).sort((a,b)=>b.created-a.created);
  modal(`<h2>Status (24h)</h2><label>Text status</label><div style="display:flex;gap:8px"><input id="statusText" placeholder="What is happening?"><button onclick="addStatus()">Post</button></div>
  <label>Photo status</label><input type="file" accept="image/*" onchange="addPhotoStatus(this)">
@@ -582,7 +676,7 @@ function openAdmin(){if(me.username!==ADMIN)return;const groups=S.convs.filter(c
  <div id="adminUsers"></div><h3>Groups</h3>
  ${groups.map(c=>`<div class="item"><div class="grow"><div class="title">${esc(c.name)}</div><div class="sub">${c.members.length} members • ${c.members.map(m=>'@'+m).join(', ')}</div></div>
  <button class="small" onclick="closeModal();openConv('${c.id}')">Open / control</button></div>`).join('')||'<p class="muted">No groups.</p>'}
- <p class="muted">${mode==='firebase'?'Firebase mode: removing a user deletes their Sahaab profile and removes them from chats. Their login record must also be deleted in Firebase Console → Authentication to fully block re-login. PIN reset needs Firebase Console / re-register (client apps cannot change another user password safely).':'Local Mode: PIN reset works here.'}</p>
+ <p class="muted">${mode==='firebase'?'Firebase mode: deleting a user permanently deletes their profile, DM chats, and every message they sent. Their login record must also be deleted in Firebase Console → Authentication to fully block re-login. PIN reset needs Firebase Console / re-register (client apps cannot change another user password safely).':'Local Mode: PIN reset works here.'}</p>
  <button class="ghost" style="width:100%" onclick="closeModal()">Close</button>`);openAdminList()}
 function openAdminList(){const q=($('adminSearch')?.value||'').toLowerCase();
  $('adminUsers').innerHTML=S.users.filter(u=>!q||u.username.includes(q)||(u.name||'').toLowerCase().includes(q)).map(u=>`<div class="item">
@@ -600,12 +694,46 @@ async function adminBlockUser(u,block){if(me.username!==ADMIN)return;
  const user=S.users.find(x=>x.username===u);if(user){user.blocked=block;user.blockedAt=block?now():null;user.blockedBy=block?me.username:null;
   await put('users',user)}
  openAdmin();renderAll();alert(block?'🚫 @'+u+' blocked':'✅ @'+u+' unblocked')}
-async function adminRemoveUser(u){if(!confirm('Remove @'+u+' from Sahaab and all chats/groups?'))return;
- S.users=S.users.filter(x=>x.username!==u);
- for(const c of S.convs){if(c.members.includes(u)){c.members=c.members.filter(m=>m!==u);c.admins=(c.admins||[]).filter(m=>m!==u);await put('convs',c)}}
- for(const m of S.messages){if(m.members.includes(u)){m.members=m.members.filter(x=>x!==u);await put('messages',m)}}
- for(const t of S.tasks){if(t.members.includes(u)){t.members=t.members.filter(x=>x!==u);await put('tasks',t)}}
- if(mode==='firebase')await fb.db.collection('users').doc(u).delete();else saveLocal();openAdmin();renderAll()}
+async function adminRemoveUser(u){if(me.username!==ADMIN)return;
+ if(!confirm('Delete @'+u+' permanently? Their chats and all messages they sent will be deleted from Sahaab data.'))return;
+ try{
+  if(mode==='firebase'){const db=fb.db;
+   // All conversations involving the user, incl. chats not involving admin
+   const convSnap=await db.collection('convs').where('members','array-contains',u).get();
+   for(const doc of convSnap.docs){const c={id:doc.id,...doc.data()};
+    if(c.type==='dm'){await deleteConvData(c.id)} // whole DM + messages + tasks gone, no ghost chat
+    else{c.members=c.members.filter(m=>m!==u);c.admins=(c.admins||[]).filter(m=>m!==u);
+     const{id,...data}=c;await db.collection('convs').doc(id).set(data)}}
+   // Every message they sent, anywhere
+   const sentSnap=await db.collection('messages').where('sender','==',u).get();
+   await batchDelete(sentSnap.docs.map(d=>d.ref));
+   // Remaining messages (group): remove them from members
+   const memSnap=await db.collection('messages').where('members','array-contains',u).get();
+   for(let i=0;i<memSnap.docs.length;i+=400){const b=db.batch();
+    memSnap.docs.slice(i,i+400).forEach(d=>b.update(d.ref,{members:(d.data().members||[]).filter(m=>m!==u)}));await b.commit()}
+   const taskSnap=await db.collection('tasks').where('members','array-contains',u).get();
+   for(const d of taskSnap.docs){const members=(d.data().members||[]).filter(m=>m!==u);
+    if(members.length)await d.ref.update({members});else await d.ref.delete()}
+   const statusSnap=await db.collection('statuses').where('username','==',u).get();
+   await batchDelete(statusSnap.docs.map(d=>d.ref));
+   const callSnap=await db.collection('calls').where('members','array-contains',u).get();
+   for(const d of callSnap.docs){for(const sub of['callerCandidates','calleeCandidates']){
+     const cs=await d.ref.collection(sub).get();await batchDelete(cs.docs.map(x=>x.ref))}
+    await d.ref.delete()}
+   await db.collection('users').doc(u).delete();
+  }else{
+   for(const c of[...S.convs]){if(c.members.includes(u)){
+     if(c.type==='dm')await deleteConvData(c.id);
+     else{c.members=c.members.filter(m=>m!==u);c.admins=(c.admins||[]).filter(m=>m!==u)}}}
+   S.messages=S.messages.filter(m=>m.sender!==u);
+   S.messages.forEach(m=>m.members=(m.members||[]).filter(x=>x!==u));
+   S.tasks=S.tasks.filter(t=>(t.members=(t.members||[]).filter(x=>x!==u)).length);
+   S.statuses=S.statuses.filter(x=>x.username!==u);saveLocal()}
+  S.users=S.users.filter(x=>x.username!==u);
+  S.messages=S.messages.filter(m=>m.sender!==u);
+  if(activeId&&!S.convs.some(c=>c.id===activeId)){activeId=null;$('main').classList.remove('showchat')}
+  openAdmin();renderAll();alert('🗑 @'+u+' deleted with their chats and messages.');
+ }catch(e){alert('Delete failed: '+e.message)}}
 // AI extras (standalone, no API key): extractive summary, smart replies, free translate, tasks from chat
 function chatText(){return convMsgs(activeId).filter(m=>m.type==='text'&&!m.deleted).map(m=>({who:m.sender,text:m.text}))}
 function aiSummary(){const ms=chatText();if(!ms.length)return'No text messages yet.';
