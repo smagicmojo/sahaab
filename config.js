@@ -1,14 +1,11 @@
-// Sahaab backend config.
-// Leave blank = Local Mode (works on one device only, for testing UI).
-// To enable real team sync: create a free Firebase project, add a Web app,
-// enable Authentication (Email/Password) + Firestore, paste the config below,
-// and publish firestore.rules from this repo. Firebase web apiKey is a public
-// project identifier, not a private secret; security comes from Firestore rules.
+// Sahaab backend config — Firebase project sahaab-30305 (team sync ON).
+// Firebase web apiKey is a public project identifier, not a private secret;
+// security comes from Firestore rules (publish firestore.rules in Firebase Console).
 window.SAHAAB_FIREBASE_CONFIG = {
-  apiKey: "",
-  authDomain: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyAlQvngx6iqWoPsZZHM89uEy_74Sl5-kiM",
+  authDomain: "sahaab-30305.firebaseapp.com",
+  projectId: "sahaab-30305",
+  storageBucket: "sahaab-30305.firebasestorage.app",
+  messagingSenderId: "671846533853",
+  appId: "1:671846533853:web:d5cce51d663c6207582934"
 };
