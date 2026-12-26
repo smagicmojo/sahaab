@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 28</p></div></section>
+<p class="authver">Sahaab &bull; Version 29</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -307,7 +307,7 @@ function cacheChats(){if(!me||!me.username||mode!=='firebase')return;clearTimeou
   users:S.users.map(x=>({username:x.username,name:x.name||x.username,lastSeen:x.lastSeen||0})),messages:msgs}));
 }catch(e){}},600)}
 function loadChatCache(){try{const c=JSON.parse(localStorage.getItem('sahaab_cache_v1')||'null');
- if(c&&me&&c.u===me.username){S.convs=(c.convs||[]).filter(x=>(x.members||[]).includes(me.username)&&!tombConvs().has(x.id));S.users=c.users&&c.users.length?c.users:[me];S.messages=(c.messages||[]).filter(m=>!tombMsgs().has(m.id)&&!tombConvs().has(m.convId))}}catch(e){}}
+ if(c&&me&&c.u===me.username){S.convs=(c.convs||[]).filter(x=>(x.members||[]).includes(me.username)&&!isTombConv(x));S.users=c.users&&c.users.length?c.users:[me];S.messages=(c.messages||[]).filter(m=>!isTombMsg(m));S.messages.forEach(m=>_knownMsgIds.add(m.id))}}catch(e){}}
 function hideSplash(){const s=$('splash');if(s)s.classList.add('hidden')}
 function showAuth(){hideSplash();entered=false;$('app').classList.add('hidden');$('auth').classList.remove('hidden');
  $('authBtn').disabled=false;$('authBtn').textContent=authMode==='login'?'Login':'Create account'}
@@ -334,7 +334,7 @@ async function restoreSession(){
    try{const d=await fb.db.collection('users').doc(u).get();
     if(d.exists&&d.data().blocked){forgetMe();await fb.auth.signOut();me=null;showAuth();
       $('authErr').textContent='This account is blocked by admin @xalume.';return}
-    if(d.exists)me={...d.data(),uid:user.uid,username:u};
+    if(d.exists){me={...d.data(),uid:user.uid,username:u};window.__profileConfirmed=true}
     rememberMe();startFirebase();renderAll();
    }catch(e){console.error('restore-confirm',e);startFirebase()}
    restoring=false;return}
@@ -345,7 +345,7 @@ async function restoreSession(){
      $('authErr').textContent='This account is blocked by admin @xalume.';return}
    me=d.exists?{...d.data(),uid:user.uid,username:u}:{username:u,uid:user.uid,name:u,about:'',lastSeen:now(),joined:now()};
    if(!d.exists||!d.data().uid)await fb.db.collection('users').doc(u).set(me,{merge:true});
-   loadChatCache();rememberMe();startFirebase();enterApp();
+   window.__profileConfirmed=true;loadChatCache();rememberMe();startFirebase();enterApp();
   }catch(e){console.error('restore',e);restoring=false;showAuth()}
  });
 }
@@ -401,7 +401,7 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
    else{let cred;try{cred=await fb.auth.signInWithEmailAndPassword(email,pass)}catch(e){throw new Error('Wrong username or PIN')}
     const d=await fb.db.collection('users').doc(u).get();if(d.exists&&d.data().blocked){await fb.auth.signOut();throw new Error('This account is blocked by admin @xalume.')}me=d.exists?{...d.data(),uid:cred.user.uid,username:u}:{username:u,uid:cred.user.uid,name:u,about:'',lastSeen:now(),joined:now()};
     if(!d.exists||!d.data().uid||!d.data().username)await fb.db.collection('users').doc(u).set({username:u,uid:cred.user.uid,name:me.name||u,about:me.about||'Hey, I am on Sahaab',joined:me.joined||now()},{merge:true});}
-   startFirebase();
+   window.__profileConfirmed=true;startFirebase();
   }else{
    const pinHash=await hash(u+':'+pin);
    if(authMode==='reg'){if(S.users.some(x=>x.username===u))throw new Error('Username @'+u+' is already used');
@@ -410,7 +410,7 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
   }
   rememberMe();enterApp();
  }catch(e){err.textContent=e.message||String(e)}}
-async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
+async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const ru=await restGetUser(u);if(ru){S.users.push(ru);renderAll();return}}catch(e){}try{const d=await _timeout(fb.db.collection('users').doc(u).get(),5000,'Profile');if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 let _listenGen=0,_msgSnapReady=false,_lastListenRestart=0;
 function watch(makeQ,onData,label){
  const gen=_listenGen;let un=null,timer=0,attempt=0,stopped=false;
@@ -422,16 +422,22 @@ function watch(makeQ,onData,label){
  attach();
  return()=>{stopped=true;clearTimeout(timer);if(un)try{un()}catch(e){}}}
 function startFirebase(){if(!me||!me.username){console.error('startFirebase: no username');return}
- _listenGen++;_msgSnapReady=false;_lastListenRestart=now();unsubs.forEach(f=>{try{f()}catch(e){}});unsubs=[];const db=fb.db;
+ _listenGen++;_msgSnapReady=false;_lastListenRestart=now();_listenStarted=now();_lastSnap={convs:0,messages:0};setTimeout(()=>pollRest(true),2500);unsubs.forEach(f=>{try{f()}catch(e){}});unsubs=[];const db=fb.db;
  _flushDeletes();
  const sub=(makeQ,key)=>{let first=true;unsubs.push(watch(makeQ,s=>{if(s.empty&&S[key].length&&(s.metadata.fromCache||first)){first=false;return}first=false;
   if(key==='messages'){if(_msgSnapReady)s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});_msgSnapReady=true}
-  S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages')S.messages=S.messages.filter(m=>!tombMsgs().has(m.id)&&!tombConvs().has(m.convId));if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},key))};
+  _lastSnap[key]=now();S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages'){S.messages=S.messages.filter(m=>!isTombMsg(m));S.messages.forEach(m=>{_knownMsgIds.add(m.id);m._serverSeen=true})}if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},key))};
  if(me.username===ADMIN){unsubs.push(watch(()=>db.collection('users'),s=>{if(s.empty&&s.metadata.fromCache&&S.users.length)return;S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=s.docs.length>0;renderAll()},'users'))}else S.users=[me];
- let _firstConv=true;unsubs.push(watch(()=>db.collection('convs').where('members','array-contains',me.username),s=>{if(s.empty&&S.convs.length&&(s.metadata.fromCache||_firstConv)){_firstConv=false;return}_firstConv=false;S.convs=s.docs.map(d=>({id:d.id,...d.data()})).filter(c=>!tombConvs().has(c.id));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cacheChats()},'convs'));
+ let _firstConv=true;unsubs.push(watch(()=>db.collection('convs').where('members','array-contains',me.username),s=>{_lastSnap.convs=now();if(s.empty&&S.convs.length&&(s.metadata.fromCache||_firstConv)){_firstConv=false;return}_firstConv=false;S.convs=s.docs.map(d=>({id:d.id,...d.data()})).filter(c=>!isTombConv(c));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cacheChats()},'convs'));
  sub(()=>db.collection('messages').where('members','array-contains',me.username),'messages');
  listenIncomingCalls();
- unsubs.push(watch(()=>db.collection('users').doc(me.username),async d=>{if(!d.exists)return;
+ unsubs.push(watch(()=>db.collection('users').doc(me.username),async d=>{if(!d.exists){
+   // v29: profile deleted by admin / fresh wipe -> sign out so user registers
+   // fresh with same PIN. Recheck via REST first (cache/race guard).
+   if(me.username!==ADMIN&&!d.metadata.fromCache){try{const ru=await restGetUser(me.username);
+     if(!ru){forgetMe();try{await fb.auth.signOut()}catch(e){}location.reload()}}catch(e){}}
+   return}
+  window.__profileConfirmed=true;
   const data=d.data();me.blocked=!!data.blocked;if(data.fcmToken)me.fcmToken=data.fcmToken;if(data.fcmTokens)me.fcmTokens=data.fcmTokens;
   try{const nt=(typeof nativeToken==='function')?nativeToken():'';if(nt&&((data.fcmTokens||[]).includes(nt)||data.fcmToken===nt)&&!window.__tokenVerified){window.__tokenVerified=true;window.__tokenError='';if(typeof pushStatusRefresh==='function')pushStatusRefresh()}}catch(e){}
   if(data.blocked&&me.username!==ADMIN){cleanupCall();alert('This account is blocked by admin @xalume.');
@@ -441,9 +447,9 @@ function startFirebase(){if(!me||!me.username){console.error('startFirebase: no 
 // network comes back, rebuild listeners so missed messages arrive at once.
 let _hiddenAt=0;
 document.addEventListener('visibilitychange',()=>{if(document.hidden){_hiddenAt=now();return}
- if(mode==='firebase'&&me&&entered&&now()-_hiddenAt>20000&&now()-_lastListenRestart>15000){startFirebase();heartbeat();retryOutbox()}});
+ if(mode==='firebase'&&me&&entered){pollRest(true);retryOutbox();if(now()-_hiddenAt>20000&&now()-_lastListenRestart>15000){startFirebase();heartbeat()}}});
 window.addEventListener('online',()=>{if(mode==='firebase'&&me&&entered){
- if(now()-_lastListenRestart>10000)startFirebase();retryOutbox()}});
+ pollRest(true);if(now()-_lastListenRestart>10000)startFirebase();retryOutbox()}});
 
 // v28 REST fallback: plain HTTPS to Firestore, bypasses SDK transport hangs
 // (WebView/iPad). Used when an SDK read/write does not answer in time.
@@ -483,6 +489,48 @@ async function restGetUser(u){
  const d=await r.json(),o={username:u};for(const k in(d.fields||{}))o[k]=_jsVal(d.fields[k]);
  o.username=u;return o}
 
+// v29 REST poll fallback: SDK listeners can silently die in WebView/iPad
+// (xalume No chats yet while server conv+messages existed; izu clock tick).
+// Poll every 4s while a listener is stale (>12s no snapshot), else a slow
+// 20s safety poll. Merge is authoritative for old docs (wipe/delete shows),
+// but keeps just-created local docs and pending messages.
+let _lastSnap={convs:0,messages:0},_listenStarted=0,_lastPoll=0,_pollBusy=false;
+const _knownMsgIds=new Set();
+async function restQuery(coll){
+ const body={structuredQuery:{from:[{collectionId:coll}],
+  where:{fieldFilter:{field:{fieldPath:'members'},op:'ARRAY_CONTAINS',value:{stringValue:me.username}}},limit:500}};
+ const r=await _restFetch(':runQuery',{method:'POST',body:JSON.stringify(body)},12000);
+ if(!r.ok)throw new Error('REST poll '+r.status);
+ const rows=await r.json(),out=[];
+ for(const row of rows){if(!row.document)continue;const o={id:row.document.name.split('/').pop()};
+  for(const k in(row.document.fields||{}))o[k]=_jsVal(row.document.fields[k]);out.push(o)}
+ return out}
+async function pollRest(force){
+ if(mode!=='firebase'||!me||!me.username||!entered||_pollBusy)return;
+ if(document.hidden&&!force)return;
+ _pollBusy=true;const started=now();_lastPoll=started;
+ try{const[convs,msgs]=await Promise.all([restQuery('convs'),restQuery('messages')]);
+  const serverConvIds=new Set(convs.map(c=>c.id)),serverMsgIds=new Set(msgs.map(m=>m.id));
+  const cmap=new Map();
+  for(const c of S.convs){if(serverConvIds.has(c.id)||started-(c.created||0)<20000)cmap.set(c.id,c)}
+  for(const c of convs)if(!isTombConv(c))cmap.set(c.id,{...(cmap.get(c.id)||{}),...c});
+  S.convs=[...cmap.values()].filter(c=>(c.members||[]).includes(me.username)&&!isTombConv(c));
+  const mmap=new Map();
+  for(const m of S.messages){if(serverMsgIds.has(m.id)||m._pending||m._failed||started-(m.created||0)<20000)mmap.set(m.id,m)}
+  for(const m of msgs){if(isTombMsg(m))continue;
+   const isNew=!_knownMsgIds.has(m.id);_knownMsgIds.add(m.id);
+   mmap.set(m.id,{...(mmap.get(m.id)||{}),...m,_pending:false,_failed:false,_serverSeen:true});
+   if(isNew&&_msgSnapReady)maybeLocalNotify(m)}
+  S.messages=[...mmap.values()].filter(m=>!isTombMsg(m));
+  _msgSnapReady=true;
+  [...new Set(S.convs.flatMap(c=>c.members||[]))].forEach(fetchProfile);
+  markDelivered();renderAll();cacheChats();scheduleMediaCleanup();
+ }catch(e){console.warn('poll',e)}finally{_pollBusy=false}}
+setInterval(()=>{if(mode!=='firebase'||!me||!entered||document.hidden)return;
+ const stale=now()-_listenStarted>12000&&(now()-_lastSnap.convs>12000||now()-_lastSnap.messages>12000);
+ if(stale||now()-_lastPoll>20000)pollRest()},4000);
+window.addEventListener('focus',()=>{if(mode==='firebase'&&me&&entered)pollRest(true)});
+
 async function put(coll,obj){if(mode!=='firebase')return saveLocal();
  const{id,...data}=obj;Object.keys(data).forEach(k=>{if(k[0]==='_')delete data[k]});
  const docId=id||obj.username;
@@ -493,17 +541,26 @@ async function putFields(coll,id,fields){if(mode!=='firebase')return saveLocal()
  catch(e){await restPut(coll,id,fields)}}
 async function withRetry(fn,tries=3){let err;for(let i=0;i<tries;i++){try{return await fn()}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)))}}throw err}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
-// v27 permanent-delete tombstones: deleted items never resurrect from cache/snapshot
-function _tomb(key){try{return new Set(JSON.parse(localStorage.getItem(key)||'[]'))}catch(e){return new Set()}}
-function _tombAdd(key,ids){const t=_tomb(key);[].concat(ids).forEach(i=>t.add(i));
- try{localStorage.setItem(key,JSON.stringify([...t].slice(-500)))}catch(e){}return t}
-const tombMsgs=()=>_tomb('sahaab_del_msgs'),tombConvs=()=>_tomb('sahaab_del_convs');
+// v27/v29 permanent-delete tombstones, timestamped: a chat deleted for
+// everyone then RECREATED (same deterministic dm_ id, newer created) must
+// show again -- plain id tombstones hid dm_izu_xalume forever (No chats yet).
+function _tombMap(key){try{const v=JSON.parse(localStorage.getItem(key)||'null');
+ if(Array.isArray(v))return Object.fromEntries(v.map(id=>[id,0]));return v||{}}catch(e){return{}}}
+function _tombAdd(key,ids){const t=_tombMap(key);[].concat(ids).forEach(i=>t[i]=now());
+ const keys=Object.keys(t).slice(-500);const o={};keys.forEach(k=>o[k]=t[k]);
+ try{localStorage.setItem(key,JSON.stringify(o))}catch(e){}return o}
+function _tombRemove(key,id){const t=_tombMap(key);if(!(id in t))return;delete t[id];
+ try{localStorage.setItem(key,JSON.stringify(t))}catch(e){}}
+const tombMsgs=()=>new Set(Object.keys(_tombMap('sahaab_del_msgs'))),tombConvs=()=>new Set(Object.keys(_tombMap('sahaab_del_convs')));
+function isTombConv(c){const t=_tombMap('sahaab_del_convs')[c.id];return t!==undefined&&(c.created||0)<=t}
+function isTombMsg(m){const tm=_tombMap('sahaab_del_msgs')[m.id];if(tm!==undefined&&(m.created||0)<=tm)return true;
+ const tc=_tombMap('sahaab_del_convs')[m.convId];return tc!==undefined&&(m.created||0)<=tc}
 function _pendingDel(){try{return JSON.parse(localStorage.getItem('sahaab_pending_del')||'[]')}catch(e){return[]}}
 function _queueDel(coll,id){const q=_pendingDel();if(!q.some(x=>x[0]===coll&&x[1]===id))q.push([coll,id]);
  try{localStorage.setItem('sahaab_pending_del',JSON.stringify(q.slice(-200)))}catch(e){}}
 async function _flushDeletes(){if(mode!=='firebase')return;let q=_pendingDel();if(!q.length)return;
  const left=[];for(const[coll,id]of q){try{await _timeout(fb.db.collection(coll).doc(id).delete(),8000,'Delete')}
-  catch(e){left.push([coll,id])}}
+  catch(e){try{const r=await _restFetch(coll+'/'+encodeURIComponent(id),{method:'DELETE'},8000);if(!r.ok&&r.status!==404)left.push([coll,id])}catch(e2){left.push([coll,id])}}}
  try{localStorage.setItem('sahaab_pending_del',JSON.stringify(left))}catch(e){}}
 function enterApp(){entered=true;filter='All';const _q=$('search');if(_q)_q.value='';hideSplash();try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
@@ -511,7 +568,7 @@ function enterApp(){entered=true;filter='All';const _q=$('search');if(_q)_q.valu
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
  initPush();heartbeat();if(!window._hbTimer){window._hbTimer=setInterval(heartbeat,30000);setInterval(()=>{renderAll();scheduleMediaCleanup()},60000)}renderAll();scheduleMediaCleanup()}
 async function heartbeat(){if(!me||!me.username)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();
- if(mode==='firebase'){try{await fb.db.collection('users').doc(me.username).set({lastSeen:me.lastSeen},{merge:true})}catch(e){}}else saveLocal();
+ if(mode==='firebase'){if(me.username===ADMIN||window.__profileConfirmed){try{await _timeout(fb.db.collection('users').doc(me.username).set({lastSeen:me.lastSeen},{merge:true}),6000,'Heartbeat')}catch(e){}}}else saveLocal();
  if(isNativeApp()&&!window.__tokenVerified)saveNativeToken()}
 function user(u){return S.users.find(x=>x.username===u)||{username:u,name:u,lastSeen:0}}
 function isOnline(u){return now()-(user(u).lastSeen||0)<90000}
@@ -563,7 +620,7 @@ window.addEventListener('popstate',e=>{if($('modalRoot').innerHTML){closeModal()
  histChat=false;activeId=null;$('main').classList.remove('showchat');renderAll()});
 async function openConv(id){scheduleMediaCleanup();const wasChat=histChat&&activeId===id;activeId=id;
  if(!wasChat){try{history.pushState({sahaab:'chat',id},'');histChat=true}catch(e){}}$('main').classList.add('showchat');const c=S.convs.find(x=>x.id===id);if(!c)return;
- renderAll();markActiveRead();setTimeout(()=>{$('msgs').scrollTop=1e9},50)}
+ renderAll();markActiveRead();if(now()-_lastPoll>5000)pollRest(true);setTimeout(()=>{$('msgs').scrollTop=1e9},50)}
 function backList(){if(histChat){history.back();return}$('main').classList.remove('showchat')}
 function renderChat(){const c=S.convs.find(x=>x.id===activeId);$('noChat').classList.toggle('hidden',!!c);$('chatView').classList.toggle('hidden',!c);if(!c)return;
  $('voiceCallBtn').style.display=c.type==='dm'?'':'none';$('videoCallBtn').style.display=c.type==='dm'?'':'none';
@@ -578,14 +635,14 @@ async function markDelivered(){if(mode!=='firebase'||!me||_receiptBusy)return;
  if(!todo.length)return;_receiptBusy=true;
  try{const b=fb.db.batch();todo.slice(0,400).forEach(m=>{m.deliveredTo=[...(m.deliveredTo||[]),me.username];
   b.update(fb.db.collection('messages').doc(m.id),{deliveredTo:firebase.firestore.FieldValue.arrayUnion(me.username)})});
-  await b.commit()}catch(e){console.warn('delivered',e)}finally{_receiptBusy=false}}
+  await _timeout(b.commit(),7000,'Delivered')}catch(e){await Promise.allSettled(todo.map(m=>restPut('messages',m.id,{deliveredTo:m.deliveredTo})))}finally{_receiptBusy=false}}
 let _readBusy=false;
 async function markActiveRead(){if(mode!=='firebase'||!me||!activeId||document.hidden||_readBusy)return;
  const todo=convMsgs(activeId).filter(m=>m.sender!==me.username&&!(m.readBy||[]).includes(me.username));
  if(!todo.length)return;_readBusy=true;
  try{const b=fb.db.batch();todo.slice(0,400).forEach(m=>{m.readBy=[...(m.readBy||[]),me.username];m.deliveredTo=[...new Set([...(m.deliveredTo||[]),me.username])];
   b.update(fb.db.collection('messages').doc(m.id),{readBy:firebase.firestore.FieldValue.arrayUnion(me.username),deliveredTo:firebase.firestore.FieldValue.arrayUnion(me.username)})});
-  await b.commit()}catch(e){console.warn('read',e)}finally{_readBusy=false}}
+  await _timeout(b.commit(),7000,'Read')}catch(e){await Promise.allSettled(todo.map(m=>restPut('messages',m.id,{readBy:m.readBy,deliveredTo:m.deliveredTo})))}finally{_readBusy=false}}
 function ticks(m){if(m.sender!==me.username)return'';if(m._failed)return' <span title="Not sent - will retry when online" style="color:#ff8a80">⚠</span>';if(m._pending)return' <span title="Sending">🕐</span>';const others=(m.members||S.convs.find(c=>c.id===m.convId)?.members||[]).filter(x=>x!==me.username);
  if(!others.length)return' ✓';
  if(others.every(o=>(m.readBy||[]).includes(o)))return' <span style="color:#53bdeb" title="Read">✓✓</span>';
@@ -622,11 +679,16 @@ async function addMsg(part){const c=activeConv();if(!c)return;
  const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],deliveredTo:[me.username],reactions:{},starredBy:[],
   replyTo:replyTo?{id:replyTo.id,text:preview(replyTo),sender:replyTo.sender}:null,scheduledAt:sched&&sched>now()?sched:null,...part};
  if(isMedia(m))m.mediaExpiresAt=(m.scheduledAt||m.created)+MEDIA_TTL;
- m._pending=true;S.messages.push(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50);
+ m._pending=true;m._pendingSince=now();_tombRemove('sahaab_del_convs',c.id);S.messages.push(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50);
  await deliverMsg(m)}
-async function deliverMsg(m){try{await put('messages',m);m._pending=false;m._failed=false;
-  if(!m.scheduledAt)queuePush(m)}catch(e){m._pending=false;m._failed=true;console.warn('send',e)}renderAll()}
-async function retryOutbox(){for(const m of S.messages.filter(x=>x._failed&&x.sender===me?.username))await deliverMsg(m)}
+async function deliverMsg(m){if(m._delivering)return;m._delivering=true;
+ try{await put('messages',m);m._pending=false;m._failed=false;m._serverSeen=true;
+  if(!m.scheduledAt)queuePush(m);setTimeout(()=>pollRest(true),800)}
+ catch(e){await pollRest(true).catch(()=>{});
+  if(m._serverSeen){m._pending=false;m._failed=false}
+  else{m._pending=false;m._failed=true;console.warn('send',e)}}
+ finally{m._delivering=false}renderAll()}
+async function retryOutbox(){for(const m of S.messages.filter(x=>x.sender===me?.username&&(x._failed||(x._pending&&now()-(x._pendingSince||0)>25000)))){m._pendingSince=now();await deliverMsg(m)}}
 async function sendText(){const t=$('composer').value.trim();if(!t)return;$('composer').value='';
  if(editing){const m=S.messages.find(x=>x.id===editing);m.text=t;m.edited=true;editing=null;await putFields('messages',m.id,{text:t,edited:true});renderAll();return}
  await addMsg({type:'text',text:t})}
@@ -883,9 +945,14 @@ async function findAndChat(){const u=cleanUser($('findUser').value),err=$('findE
   if(!found)return err.textContent='No user @'+u+' found. Ask them to open Sahaab and register/login first, then check the exact username.';
   err.textContent='Found @'+u+' — opening chat…';await startDM(u)}
  catch(e){err.textContent=(e.message||'Could not start chat')+'. Check internet and tap Chat again.'}}
-async function startDM(u){let c=S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
- if(!c){c={id:'dm_'+[me.username,u].sort().join('_'),type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
-  S.convs.push(c);try{await _timeout(put('convs',c),5000,'Start chat')}catch(e){put('convs',c).catch(()=>{})}}closeModal();openConv(c.id)}
+async function startDM(u){const id='dm_'+[me.username,u].sort().join('_');
+ _tombRemove('sahaab_del_convs',id); // user explicitly reopening this chat
+ let c=S.convs.find(x=>x.id===id)||S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
+ if(!c){c={id,type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
+  S.convs.push(c);try{await _timeout(put('convs',c),5000,'Start chat')}catch(e){put('convs',c).catch(()=>{})}}
+ else if(c.chatDeletedAt&&c.chatDeletedAt[me.username]){delete c.chatDeletedAt[me.username];
+  putFields('convs',c.id,{chatDeletedAt:c.chatDeletedAt}).catch(()=>{})}
+ closeModal();openConv(c.id);setTimeout(()=>pollRest(true),600)}
 async function createGroup(){const name=$('groupName').value.trim();if(!name)return alert('Group name needed');
  const members=[me.username,...groupMembers];
  const c={id:uid(),type:'group',name,members,admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
@@ -1297,6 +1364,7 @@ async function saveNativeToken(token){
  token=token||nativeToken();
  if(!token){window.__tokenError='Android did not give a notification token yet';pushStatusRefresh();return false}
  if(!me||!me.username||mode!=='firebase'||!fb||!fb.db)return false;
+ if(me.username!==ADMIN&&!window.__profileConfirmed)return false;
  if(window.__tokenVerified&&window.SahaabNativeToken===token)return true;
  if(_tokenSaveInFlight)return _tokenSaveInFlight;
  window.SahaabNativeToken=token;me.fcmToken=token;
