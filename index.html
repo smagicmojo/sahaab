@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 25</p></div></section>
+<p class="authver">Sahaab &bull; Version 27</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -295,13 +295,12 @@ function cachedProfile(){try{const p=JSON.parse(localStorage.getItem('sahaab_pro
  if(p&&p.username&&p.username===localStorage.getItem('sahaab_me'))return p}catch(e){}return null}
 let _cacheTimer=0;
 function cacheChats(){if(!me||!me.username||mode!=='firebase')return;clearTimeout(_cacheTimer);_cacheTimer=setTimeout(()=>{try{
- if(!S.convs.length&&!S.messages.length)return;
  const msgs=[...S.messages].sort((a,b)=>a.created-b.created).slice(-300).map(m=>{const{data,...rest}=m;return rest});
  localStorage.setItem('sahaab_cache_v1',JSON.stringify({u:me.username,convs:S.convs,
   users:S.users.map(x=>({username:x.username,name:x.name||x.username,lastSeen:x.lastSeen||0})),messages:msgs}));
 }catch(e){}},600)}
 function loadChatCache(){try{const c=JSON.parse(localStorage.getItem('sahaab_cache_v1')||'null');
- if(c&&me&&c.u===me.username){S.convs=(c.convs||[]).filter(x=>(x.members||[]).includes(me.username));S.users=c.users&&c.users.length?c.users:[me];S.messages=c.messages||[]}}catch(e){}}
+ if(c&&me&&c.u===me.username){S.convs=(c.convs||[]).filter(x=>(x.members||[]).includes(me.username)&&!tombConvs().has(x.id));S.users=c.users&&c.users.length?c.users:[me];S.messages=(c.messages||[]).filter(m=>!tombMsgs().has(m.id)&&!tombConvs().has(m.convId))}}catch(e){}}
 function hideSplash(){const s=$('splash');if(s)s.classList.add('hidden')}
 function showAuth(){hideSplash();entered=false;$('app').classList.add('hidden');$('auth').classList.remove('hidden');
  $('authBtn').disabled=false;$('authBtn').textContent=authMode==='login'?'Login':'Create account'}
@@ -417,12 +416,12 @@ function watch(makeQ,onData,label){
  return()=>{stopped=true;clearTimeout(timer);if(un)try{un()}catch(e){}}}
 function startFirebase(){if(!me||!me.username){console.error('startFirebase: no username');return}
  _listenGen++;_msgSnapReady=false;_lastListenRestart=now();unsubs.forEach(f=>{try{f()}catch(e){}});unsubs=[];const db=fb.db;
- try{db.enableNetwork().catch(()=>{})}catch(e){}
+ try{db.enableNetwork().catch(()=>{})}catch(e){}_flushDeletes();
  const sub=(makeQ,key)=>{let first=true;unsubs.push(watch(makeQ,s=>{if(s.empty&&S[key].length&&(s.metadata.fromCache||first)){first=false;return}first=false;
   if(key==='messages'){if(_msgSnapReady)s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});_msgSnapReady=true}
-  S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},key))};
+  S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages')S.messages=S.messages.filter(m=>!tombMsgs().has(m.id)&&!tombConvs().has(m.convId));if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},key))};
  if(me.username===ADMIN){unsubs.push(watch(()=>db.collection('users'),s=>{if(s.empty&&s.metadata.fromCache&&S.users.length)return;S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=s.docs.length>0;renderAll()},'users'))}else S.users=[me];
- let _firstConv=true;unsubs.push(watch(()=>db.collection('convs').where('members','array-contains',me.username),s=>{if(s.empty&&S.convs.length&&(s.metadata.fromCache||_firstConv)){_firstConv=false;return}_firstConv=false;S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cacheChats()},'convs'));
+ let _firstConv=true;unsubs.push(watch(()=>db.collection('convs').where('members','array-contains',me.username),s=>{if(s.empty&&S.convs.length&&(s.metadata.fromCache||_firstConv)){_firstConv=false;return}_firstConv=false;S.convs=s.docs.map(d=>({id:d.id,...d.data()})).filter(c=>!tombConvs().has(c.id));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cacheChats()},'convs'));
  sub(()=>db.collection('messages').where('members','array-contains',me.username),'messages');
  listenIncomingCalls();
  unsubs.push(watch(()=>db.collection('users').doc(me.username),async d=>{if(!d.exists)return;
@@ -442,6 +441,18 @@ async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;Object.
 async function putFields(coll,id,fields){if(mode==='firebase')await fb.db.collection(coll).doc(id).update(fields);else saveLocal()}
 async function withRetry(fn,tries=3){let err;for(let i=0;i<tries;i++){try{return await fn()}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)))}}throw err}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
+// v27 permanent-delete tombstones: deleted items never resurrect from cache/snapshot
+function _tomb(key){try{return new Set(JSON.parse(localStorage.getItem(key)||'[]'))}catch(e){return new Set()}}
+function _tombAdd(key,ids){const t=_tomb(key);[].concat(ids).forEach(i=>t.add(i));
+ try{localStorage.setItem(key,JSON.stringify([...t].slice(-500)))}catch(e){}return t}
+const tombMsgs=()=>_tomb('sahaab_del_msgs'),tombConvs=()=>_tomb('sahaab_del_convs');
+function _pendingDel(){try{return JSON.parse(localStorage.getItem('sahaab_pending_del')||'[]')}catch(e){return[]}}
+function _queueDel(coll,id){const q=_pendingDel();if(!q.some(x=>x[0]===coll&&x[1]===id))q.push([coll,id]);
+ try{localStorage.setItem('sahaab_pending_del',JSON.stringify(q.slice(-200)))}catch(e){}}
+async function _flushDeletes(){if(mode!=='firebase')return;let q=_pendingDel();if(!q.length)return;
+ const left=[];for(const[coll,id]of q){try{await _timeout(fb.db.collection(coll).doc(id).delete(),8000,'Delete')}
+  catch(e){left.push([coll,id])}}
+ try{localStorage.setItem('sahaab_pending_del',JSON.stringify(left))}catch(e){}}
 function enterApp(){entered=true;filter='All';const _q=$('search');if(_q)_q.value='';hideSplash();try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
@@ -585,11 +596,14 @@ async function starMsg(id){const m=S.messages.find(x=>x.id===id);m.starredBy=m.s
  m.starredBy=m.starredBy.includes(me.username)?m.starredBy.filter(x=>x!==me.username):[...m.starredBy,me.username];await putFields('messages',m.id,{starredBy:m.starredBy});renderAll()}
 function editMsg(id){const m=S.messages.find(x=>x.id===id);editing=id;$('composer').value=m.text;$('composer').focus()}
 async function deleteMsgForMe(id){const m=S.messages.find(x=>x.id===id);if(!m)return;
- m.deletedFor=[...new Set([...(m.deletedFor||[]),me.username])];selectedMsg=null;await putFields('messages',m.id,{deletedFor:m.deletedFor});renderAll()}
+ m.deletedFor=[...new Set([...(m.deletedFor||[]),me.username])];selectedMsg=null;renderAll();cacheChats();
+ try{await _timeout(putFields('messages',m.id,{deletedFor:m.deletedFor}),8000,'Delete')}catch(e){withRetry(()=>putFields('messages',m.id,{deletedFor:m.deletedFor})).catch(()=>{})}}
 async function deleteMsg(id){const m=S.messages.find(x=>x.id===id);if(!m)return;
  if(m.sender!==me.username&&me.username!==ADMIN)return alert('Only the sender or admin can delete for everyone.');
  if(!confirm('Delete this message for everyone permanently? It will be removed from Sahaab data.'))return;
- S.messages=S.messages.filter(x=>x.id!==id);selectedMsg=null;await delDoc('messages',id);renderAll()}
+ _tombAdd('sahaab_del_msgs',id);_queueDel('messages',id);
+ S.messages=S.messages.filter(x=>x.id!==id);selectedMsg=null;renderAll();cacheChats();
+ _flushDeletes()}
 // Chat delete / swipe / long-press v10
 let chatLpTimer=0,chatSwipe=null,suppressRowClick=false,openSwipeId=null;
 function rowClick(e,id){if(suppressRowClick){suppressRowClick=false;return}
@@ -620,18 +634,22 @@ function chatMenu(a,b){const id=b||a;if(a&&a.preventDefault)a.preventDefault();c
  <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`)}
 async function deleteChatForMe(id){const c=S.convs.find(x=>x.id===id);if(!c)return;
  if(!confirm('Delete this chat for you? Messages will be hidden from your phone.'))return;
- c.chatDeletedAt={...(c.chatDeletedAt||{}),[me.username]:now()};closeSwipes();
+ const at=now();c.chatDeletedAt={...(c.chatDeletedAt||{}),[me.username]:at};closeSwipes();
  if(activeId===id){activeId=null;$('main').classList.remove('showchat')}
- await put('convs',c);renderAll()}
-async function deleteConvData(id){ // permanent: conv + messages + tasks
- if(mode==='firebase'){const db=fb.db;
-  for(const coll of['messages','tasks']){const snap=await db.collection(coll).where('convId','==',id).get();
-   await batchDelete(snap.docs.map(d=>d.ref))}
-  await db.collection('convs').doc(id).delete();
- }else{S.messages=S.messages.filter(m=>m.convId!==id);S.tasks=S.tasks.filter(t=>t.convId!==id);
-  S.convs=S.convs.filter(c=>c.id!==id);saveLocal()}
+ renderAll();cacheChats();
+ try{await _timeout(putFields('convs',id,{['chatDeletedAt.'+me.username]:at}),8000,'Delete chat')}
+ catch(e){withRetry(()=>putFields('convs',id,{['chatDeletedAt.'+me.username]:at})).catch(()=>{})}}
+async function deleteConvData(id){ // permanent: instant local + tombstone, server in background
+ const msgIds=S.messages.filter(m=>m.convId===id).map(m=>m.id);
+ _tombAdd('sahaab_del_convs',id);_tombAdd('sahaab_del_msgs',msgIds);
+ msgIds.forEach(mid=>_queueDel('messages',mid));_queueDel('convs',id);
  S.messages=S.messages.filter(m=>m.convId!==id);S.tasks=S.tasks.filter(t=>t.convId!==id);
- S.convs=S.convs.filter(c=>c.id!==id)}
+ S.convs=S.convs.filter(c=>c.id!==id);renderAll();cacheChats();
+ if(mode!=='firebase'){saveLocal();return}
+ (async()=>{try{for(const coll of['messages','tasks','pushQueue']){
+    const snap=await _timeout(fb.db.collection(coll).where('convId','==',id).get({source:'server'}),10000,'Delete chat');
+    snap.docs.forEach(d=>_queueDel(coll,d.id))}}catch(e){console.warn('deleteConv query',e)}
+  _flushDeletes()})()}
 async function deleteChatEveryone(id){const c=S.convs.find(x=>x.id===id);if(!c)return;
  if(me.username!==ADMIN&&!(c.type==='group'&&canManage(c)))return alert('Only admin can delete this chat for everyone.');
  if(!confirm('Delete this chat and all its messages for everyone permanently?'))return;
@@ -769,16 +787,36 @@ function openNewChat(){groupMembers=[];modal(`<h2>New chat</h2><label>Exact user
 <div id="groupErr" class="err"></div><div id="groupMembers"></div>
 <button style="width:100%;margin-top:12px" onclick="createGroup()">Create group</button>
 <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`)}
-async function exactUser(u){if(!u||u.length<3)return null;let x=S.users.find(y=>y.username===u);if(x)return x;
- if(mode==='firebase'){const d=await fb.db.collection('users').doc(u).get({source:'server'}).catch(()=>fb.db.collection('users').doc(u).get());
-  if(d.exists){x={username:u,...d.data()};S.users.push(x);return x}
-  const q=await fb.db.collection('users').where('username','==',u).limit(1).get().catch(()=>null);
-  if(q&&!q.empty){const doc=q.docs[0];x={username:u,...doc.data()};S.users.push(x);return x}
-  return null}return null}
+function _timeout(p,ms,label){return Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(label+' timed out')),ms))])}
+function _cacheUser(x){if(!S.users.find(y=>y.username===x.username))S.users.push(x);return x}
+function _knownUser(u){let x=S.users.find(y=>y.username===u);if(x)return x;
+ try{const c=JSON.parse(localStorage.getItem('sahaab_cache_v1')||'null');
+  x=c&&(c.users||[]).find(y=>y.username===u);if(x)return _cacheUser(x)}catch(e){}
+ if(S.convs.some(c=>(c.members||[]).includes(u)))return _cacheUser({username:u,name:u});
+ return null}
+async function exactUser(u){if(!u||u.length<3)return null;
+ const known=_knownUser(u);if(known)return known;
+ if(mode!=='firebase')return null;
+ let lastErr=null,answered=false;
+ // 1) Server first (fresh registrations), hard timeout so Searching never sticks.
+ try{const d=await _timeout(fb.db.collection('users').doc(u).get({source:'server'}),6000,'Search');
+  answered=true;if(d.exists)return _cacheUser({username:u,...d.data()});
+ }catch(e){lastErr=e}
+ // 2) Cache fallback (offline / server hang).
+ try{const d=await _timeout(fb.db.collection('users').doc(u).get({source:'cache'}),3000,'Cache search');
+  if(d.exists)return _cacheUser({username:u,...d.data()});
+ }catch(e){lastErr=lastErr||e}
+ // 3) Username-field query, server source, timed out too.
+ try{const q=await _timeout(fb.db.collection('users').where('username','==',u).limit(1).get({source:'server'}),6000,'Search');
+  answered=true;if(!q.empty)return _cacheUser({username:u,...q.docs[0].data()});
+ }catch(e){lastErr=lastErr||e}
+ const again=_knownUser(u);if(again)return again;
+ if(!answered)throw new Error('Search timed out. Check internet, then tap Chat again.');
+ return null}
 async function addGroupMember(){const u=cleanUser($('groupMemberUser').value),err=$('groupErr');err.textContent='';
  if(u===me.username)return err.textContent='That is you.';
  if(groupMembers.includes(u))return err.textContent='@'+u+' already added.';
- if(!await exactUser(u))return err.textContent='No user @'+u+' found. Check the exact username.';
+ try{if(!await exactUser(u))return err.textContent='No user @'+u+' found. Check the exact username.'}catch(e){return err.textContent=e.message}
  groupMembers.push(u);$('groupMemberUser').value='';renderGroupMembers()}
 function renderGroupMembers(){$('groupMembers').innerHTML=groupMembers.map(u=>`<div class="item"><div class="avatar">${esc((user(u).name||u)[0])}</div><div class="grow"><div class="title">${esc(user(u).name||u)}</div><div class="sub">@${esc(u)}</div></div><button class="ghost small" onclick="removeGroupMember('${u}')">Remove</button></div>`).join('')}
 function removeGroupMember(u){groupMembers=groupMembers.filter(x=>x!==u);renderGroupMembers()}
@@ -786,11 +824,13 @@ async function findAndChat(){const u=cleanUser($('findUser').value),err=$('findE
  if(u.length<3)return err.textContent='Type the full username (at least 3 letters).';
  if(u===me.username)return err.textContent='That is you.';
  err.textContent='Searching @'+u+'…';
- try{if(!await exactUser(u))return err.textContent='No user @'+u+' found. Ask them to open Sahaab and register/login first, then check the exact username.';
-  await startDM(u)}catch(e){err.textContent='Could not start chat: '+(e.message||e)+'. Check internet and try again.'}}
+ try{const found=await exactUser(u);
+  if(!found)return err.textContent='No user @'+u+' found. Ask them to open Sahaab and register/login first, then check the exact username.';
+  err.textContent='Found @'+u+' — opening chat…';await startDM(u)}
+ catch(e){err.textContent=(e.message||'Could not start chat')+'. Check internet and tap Chat again.'}}
 async function startDM(u){let c=S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
  if(!c){c={id:'dm_'+[me.username,u].sort().join('_'),type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
-  S.convs.push(c);await put('convs',c)}closeModal();openConv(c.id)}
+  S.convs.push(c);try{await _timeout(put('convs',c),5000,'Start chat')}catch(e){put('convs',c).catch(()=>{})}}closeModal();openConv(c.id)}
 async function createGroup(){const name=$('groupName').value.trim();if(!name)return alert('Group name needed');
  const members=[me.username,...groupMembers];
  const c={id:uid(),type:'group',name,members,admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
@@ -832,7 +872,7 @@ async function renameGroup(){const c=activeConv();c.name=$('renameG').value.trim
 async function addMember(u){const c=activeConv();c.members.push(u);await saveConv(c)}
 async function addMemberExact(){const c=activeConv(),u=cleanUser($('addMemberUser').value),err=$('addMemberErr');err.textContent='';
  if(c.members.includes(u))return err.textContent='@'+u+' is already in this group.';
- if(!await exactUser(u))return err.textContent='No user @'+u+' found. Check the exact username.';
+ try{if(!await exactUser(u))return err.textContent='No user @'+u+' found. Check the exact username.'}catch(e){return err.textContent=e.message}
  addMember(u)}
 async function removeMember(u){const c=activeConv();c.members=c.members.filter(m=>m!==u);c.admins=(c.admins||[]).filter(m=>m!==u);
  for(const m of S.messages.filter(m=>m.convId===c.id&&m.members.includes(u))){m.members=m.members.filter(x=>x!==u);await put('messages',m)}await saveConv(c)}
