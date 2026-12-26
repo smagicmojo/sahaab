@@ -53,15 +53,13 @@ user profile (`fcmTokens`), foreground/background handling, and a
 
 **One setup step for closed-app alerts:** a browser app cannot send push by
 itself (that needs a server secret, which must never be in this public repo).
-1. Firebase Console → Project settings → Cloud Messaging → Web configuration
-   → **Web Push certificates → Generate key pair**. Copy the key into
-   `config.js` as `vapidKey`, commit/push.
-2. Publish `firestore.rules` v6 (adds `pushQueue`).
-3. Deploy a tiny sender that watches `pushQueue` and sends FCM HTTP v1:
-   Firebase Cloud Functions (needs Blaze plan) or a free Cloudflare Worker
-   with the Firebase service-account key stored as a Worker secret.
-   It reads each queue doc, looks up recipients' `fcmTokens`, sends
-   data `{title, body, kind, convId, callId}`, then marks `sent:true`.
+1. ✅ Web Push VAPID **public** key is already in `config.js` (`vapidKey`).
+2. ✅ `firestore.rules` v6 (adds `pushQueue`) published.
+3. Deploy the free sender in [`worker/`](worker/README.md): a Cloudflare
+   Worker (cron every minute) that watches `pushQueue`, looks up recipients'
+   `fcmTokens`, sends FCM HTTP v1, then marks `sent:true`. The Firebase
+   service-account key goes only in a Cloudflare secret — see
+   [`worker/README.md`](worker/README.md) for Papa's one-time steps.
 
 Until step 3 exists: alerts show while Sahaab is open/background (Android
 browser/PWA + iPhone Home Screen app, iOS 16.4+), but a fully closed app

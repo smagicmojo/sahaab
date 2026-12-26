@@ -7,6 +7,6 @@ self.SAHAAB_FIREBASE_CONFIG = {
   projectId: "sahaab-30305",
   storageBucket: "sahaab-30305.firebasestorage.app",
   messagingSenderId: "671846533853",
-  vapidKey: "", // Web Push certificate key pair (Firebase Console > Project settings > Cloud Messaging > Web Push certificates > Generate key pair)
+  vapidKey: "BIFSFaVSKCmns7gWHShewvtbisLSv5_gz-9FwDkQgkpT6YOZj5miqb6KG5r7NrWNtOTH3k0QKEA1S1j86Kru6DA", // Web Push public key (safe to publish)
   appId: "1:671846533853:web:d5cce51d663c6207582934"
 };
