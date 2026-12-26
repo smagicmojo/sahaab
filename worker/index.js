@@ -55,15 +55,19 @@ async function run(env) {
             value: { booleanValue: false },
           },
         },
-        orderBy: [{ field: { fieldPath: "created" }, direction: "ASCENDING" }],
-        limit: 50,
+        limit: 100,
       },
     }),
   });
   if (!queryRes.ok) return { ok: false, step: "query", status: queryRes.status, body: await queryRes.text() };
-  const rows = (await queryRes.json()).filter((r) => r.document);
-
-  let sent = 0, skipped = 0;
+  const rows = (await queryRes.json()).filter((r) => r.document)
+    .sort((a,b)=>(Number(a.document.fields?.created?.integerValue||0))-(Number(b.document.fields?.created?.integerValue||0)));
+  // Collapse backlog: only the newest entry per kind+chat+recipients sends,
+  // older ones are marked sent so enabling push never floods 40+ alerts.
+  const latest = new Map();
+  for (const r of rows) { const f=r.document.fields||{};
+    latest.set(`${str(f.kind)}|${str(f.convId)}|${arr(f.to).map(str).join(',')}`, r.document.name); }
+  let sent = 0, skipped = 0, tokensFound = 0, deliveredTotal = 0; const errors = [];
   for (const row of rows) {
     const doc = row.document;
     const f = doc.fields || {};
@@ -72,12 +76,14 @@ async function run(env) {
     const body = str(f.body) || "New message";
     const recipients = arr(f.to).map(str).filter(Boolean);
     let delivered = 0;
+    const isLatest = latest.get(`${kind}|${str(f.convId)}|${recipients.join(',')}`) === doc.name;
 
     for (const username of recipients) {
       const userRes = await fetch(`${FIRESTORE}/users/${encodeURIComponent(username)}`, { headers: auth });
       if (!userRes.ok) { skipped++; continue; }
       const uf = (await userRes.json()).fields || {};
       const tokens = [...new Set([...arr(uf.fcmTokens).map(str), str(uf.fcmToken)].filter(Boolean))];
+      tokensFound += tokens.length; if (!isLatest) continue;
       for (const fcmToken of tokens) {
         const ok = await sendFcm(auth, fcmToken, {
           title, body, kind,
@@ -85,7 +91,7 @@ async function run(env) {
           callId: str(f.callId) || "",
           tag: kind === "call" ? "sahaab-call" : "sahaab-msg-" + (str(f.convId) || ""),
         });
-        if (ok) delivered++; else skipped++;
+        if (ok) { delivered++; deliveredTotal++; } else { skipped++; errors.push(username); }
       }
     }
 
@@ -93,7 +99,8 @@ async function run(env) {
     //    24h). No-token entries stay queued so they deliver once the
     //    recipient enables notifications (v16 fix: was dropped forever).
     const ageMs = Date.now() - (Number(f.created?.integerValue || 0) || Date.now());
-    if (!delivered && ageMs < (kind === "call" ? 120000 : 86400000)) { skipped++; continue; }
+    if (!isLatest) { /* collapsed old backlog: mark sent below */ }
+    else if (!delivered && ageMs < (kind === "call" ? 120000 : 86400000)) { skipped++; continue; }
     await fetch(`${FIRESTORE}/${doc.name.split("/documents/")[1]}?updateMask.fieldPaths=sent&updateMask.fieldPaths=sentAt&updateMask.fieldPaths=delivered`, {
       method: "PATCH",
       headers: auth,
@@ -107,7 +114,7 @@ async function run(env) {
     });
     sent++;
   }
-  return { ok: true, sent, queueDocs: rows.length, processed: sent, skipped, reason: sent ? undefined : "no device tokens", at: new Date().toISOString() };
+  return { ok: true, sent: deliveredTotal, queueDocs: rows.length, processed: sent, skipped, tokensFound, errors: errors.slice(0,5), reason: deliveredTotal ? undefined : (rows.length ? (tokensFound ? "send failed" : "no device tokens") : "queue empty"), at: new Date().toISOString() };
 }
 
 async function sendFcm(auth, token, d) {
@@ -118,13 +125,11 @@ async function sendFcm(auth, token, d) {
       message: {
         token,
         data: { title: d.title, body: d.body, kind: d.kind, convId: d.convId, callId: d.callId, tag: d.tag },
-        android: { priority: "high", ttl: d.kind === "call" ? "60s" : "86400s",
-          notification: { channel_id: d.kind === "call" ? "sahaab_calls_v2" : "sahaab_messages_v2",
-            notification_priority: "PRIORITY_MAX", visibility: "PUBLIC", default_sound: true, default_vibrate_timings: true,
-            tag: d.tag, click_action: "OPEN_CHAT" } },
+        android: { priority: "high", ttl: d.kind === "call" ? "60s" : "86400s" },
         webpush: {
           headers: { Urgency: "high", TTL: d.kind === "call" ? "60" : "86400" },
           notification: {
+            title: d.title, body: d.body,
             icon: APP_URL + "icon.svg",
             badge: APP_URL + "icon.svg",
             tag: d.tag,
