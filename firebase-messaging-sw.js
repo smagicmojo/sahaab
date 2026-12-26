@@ -1,4 +1,4 @@
-// Sahaab service worker v14 — background message/call notifications.
+// Sahaab service worker v17 — background message/call notifications.
 // Handles FCM background push + local notifications from the app.
 importScripts('config.js');
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js');
@@ -13,7 +13,7 @@ try{
       body:n.body||d.body||'New message',
       icon:'icon.svg', badge:'icon.svg',
       tag:d.tag||(d.kind==='call'?'sahaab-call':'sahaab-msg'),
-      renotify:true,
+      renotify:true,silent:false,
       requireInteraction:d.kind==='call',
       vibrate:d.kind==='call'?[300,150,300,150,300]:[200,100,200],
       data:{convId:d.convId||'',callId:d.callId||'',url:'./'+(d.convId?'?chat='+encodeURIComponent(d.convId):'')}

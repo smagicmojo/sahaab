@@ -171,7 +171,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 16</p></div></section>
+<p class="authver">Sahaab &bull; Version 17</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -962,7 +962,7 @@ function listenIncomingCalls(){if(mode!=='firebase'||!me)return;
    if(call){callRef(d.id).update({status:'rejected',reason:'busy',endedAt:now()}).catch(()=>{});return}
    const video=d.type==='video';
    call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
-   showCall(d.caller,video,'Sahaab '+(video?'video':'voice')+' call…');incomingCtrls();ringStart();if(document.hidden)showLocalNotification('📞 Sahaab call',(user(d.caller).name||d.caller)+' is calling…',{tag:'call-'+d.id,requireInteraction:true});
+   showCall(d.caller,video,'Sahaab '+(video?'video':'voice')+' call…');incomingCtrls();ringStart();if(document.hidden||!document.hasFocus())showLocalNotification('📞 Sahaab call',(user(d.caller).name||d.caller)+' is calling…',{tag:'call-'+d.id,requireInteraction:true,kind:'call',callId:d.id});
    call.timeoutInt=setTimeout(()=>{if(call&&call.role==='callee'&&!call.connected)cleanupCall()},50000);
    call.unsubs.push(callRef(d.id).onSnapshot(doc=>{if(!call||call.id!==d.id||!doc.exists)return;
     const st=doc.data().status;
@@ -991,7 +991,7 @@ async function endCall(notify){if(!call)return;const wasConnected=call.connected
  if(notify){try{await callRef(call.id).update({status:wasConnected?'ended':'missed',endedAt:now()})}catch(e){}}
  if(call.role==='caller')await logCall((video?'🎥 Video':'📞 Voice')+' call'+(dur?' • '+dur:' • Cancelled'));
  cleanupCall()}
-function cleanupCall(){ringStop();if(!call){$('callOverlay').classList.add('hidden');return}
+function cleanupCall(){ringStop();try{if(window.SahaabNative&&window.SahaabNative.cancelNotification)window.SahaabNative.cancelNotification('call')}catch(e){}if(!call){$('callOverlay').classList.add('hidden');return}
  clearTimeout(call.timeoutInt);clearInterval(call.timerInt);
  (call.unsubs||[]).forEach(f=>{try{f()}catch(e){}});
  if(call.stream)call.stream.getTracks().forEach(t=>t.stop());
@@ -1084,7 +1084,7 @@ async function enableNotifications(manual){
   if(mode==='firebase'&&firebase.messaging&&firebase.messaging.isSupported()){
    const messaging=firebase.messaging();
    messaging.onMessage(payload=>{const d=payload.data||{},n=payload.notification||{};
-    if(document.hidden)showLocalNotification(n.title||d.title||'Sahaab',n.body||d.body||'New message',{tag:d.tag||'sahaab'})});
+    if(document.hidden||!document.hasFocus())showLocalNotification(n.title||d.title||'Sahaab',n.body||d.body||'New message',{tag:d.tag||'sahaab',kind:d.kind||'message',convId:d.convId||'',callId:d.callId||''})});
    if(cfg.vapidKey){
     const token=await messaging.getToken({vapidKey:cfg.vapidKey,serviceWorkerRegistration:reg});
     if(token&&me){me.fcmToken=token;
@@ -1097,7 +1097,14 @@ async function enableNotifications(manual){
  }catch(e){console.warn('push',e);if(manual)alert('Could not enable notifications: '+e.message)}
  pushStatusRefresh()}
 async function showLocalNotification(title,body,opts={}){
- if(isNativeApp())return; // native FCM service shows the alert
+ // v17: minimized APK heard web sound but saw no banner because this returned
+ // early in native app (WebView has no Notification). Post via native bridge.
+ if(isNativeApp()){
+  try{if(window.SahaabNative&&window.SahaabNative.showNotification){
+   window.SahaabNative.showNotification(String(title||'Sahaab'),String(body||''),
+    String(opts.kind||((opts.tag||'').startsWith('call')?'call':'message')),
+    String(opts.convId||''),String(opts.callId||''));return}}catch(e){console.warn('native notify',e)}
+  return}
  if(!('Notification' in window)||Notification.permission!=='granted')return;
  const reg=swReg||await registerPushSW();
  const o={body,icon:'icon.svg',badge:'icon.svg',tag:opts.tag||'sahaab',renotify:true,
@@ -1106,9 +1113,9 @@ async function showLocalNotification(title,body,opts={}){
 let appEnteredAt=Date.now();
 function maybeLocalNotify(m){
  if(!me||!m||m.sender===me.username||m.created<appEnteredAt-5000)return;
- if(!document.hidden)return; // foreground: chat UI + ringtone already show it
+ if(!document.hidden&&document.hasFocus())return; // foreground focused: chat UI shows it
  if(m.scheduledAt&&m.scheduledAt>now())return;
- showLocalNotification('💬 '+(user(m.sender).name||m.sender),preview(m),{tag:'msg-'+m.convId,convId:m.convId})}
+ showLocalNotification('💬 '+(user(m.sender).name||m.sender),preview(m),{tag:'msg-'+m.convId,convId:m.convId,kind:'message'})}
 // Queue for the push sender server (Cloud Function / Worker). No secret here.
 async function queuePush(m){
  if(mode!=='firebase'||!me)return;

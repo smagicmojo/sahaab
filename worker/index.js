@@ -117,10 +117,10 @@ async function sendFcm(auth, token, d) {
     body: JSON.stringify({
       message: {
         token,
-        notification: { title: d.title, body: d.body },
         data: { title: d.title, body: d.body, kind: d.kind, convId: d.convId, callId: d.callId, tag: d.tag },
         android: { priority: "high", ttl: d.kind === "call" ? "60s" : "86400s",
-          notification: { channel_id: d.kind === "call" ? "sahaab_calls" : "sahaab_messages",
+          notification: { channel_id: d.kind === "call" ? "sahaab_calls_v2" : "sahaab_messages_v2",
+            notification_priority: "PRIORITY_MAX", visibility: "PUBLIC", default_sound: true, default_vibrate_timings: true,
             tag: d.tag, click_action: "OPEN_CHAT" } },
         webpush: {
           headers: { Urgency: "high", TTL: d.kind === "call" ? "60" : "86400" },
