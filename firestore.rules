@@ -1,0 +1,35 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function myName() { return request.auth.token.email.split('@')[0]; }
+    function isAdmin() { return signedIn() && myName() == 'xalume'; }
+    function isMember(data) { return signedIn() && (isAdmin() || myName() in data.members); }
+
+    match /users/{username} {
+      allow read: if signedIn();
+      allow create: if signedIn() && myName() == username;
+      allow update, delete: if signedIn() && (myName() == username || isAdmin());
+    }
+    match /convs/{id} {
+      allow read: if isMember(resource.data);
+      allow create: if isMember(request.resource.data);
+      allow update, delete: if isMember(resource.data);
+    }
+    match /messages/{id} {
+      allow read: if isMember(resource.data);
+      allow create: if isMember(request.resource.data) && request.resource.data.sender == myName();
+      allow update, delete: if isMember(resource.data);
+    }
+    match /statuses/{id} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.username == myName();
+      allow update, delete: if signedIn() && (resource.data.username == myName() || isAdmin());
+    }
+    match /tasks/{id} {
+      allow read: if isMember(resource.data);
+      allow create: if isMember(request.resource.data);
+      allow update, delete: if isMember(resource.data);
+    }
+  }
+}
