@@ -124,6 +124,21 @@ input,textarea,select{max-width:100%;font-size:16px}
 .menubtn{width:100%;text-align:left;background:transparent;color:#e9edef;padding:14px 10px;border-radius:12px;font-size:16px}
 .menubtn:hover{background:#202c33}
 @media(max-width:380px){.voice{min-width:205px}}
+
+/* Calling v8 P2P WebRTC */
+#callOverlay{position:fixed;inset:0;z-index:200;background:#0b141a;display:flex;flex-direction:column}
+#callOverlay.hidden{display:none!important}
+#remoteVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#0b141a}
+#localVideo{position:absolute;top:max(16px,env(safe-area-inset-top));right:14px;width:104px;height:148px;object-fit:cover;border-radius:16px;border:2px solid #ffffff55;z-index:3;background:#202c33}
+.calltop{position:relative;z-index:2;text-align:center;padding:calc(28px + env(safe-area-inset-top)) 20px 10px;text-shadow:0 2px 12px #000}
+.callavatar{width:104px;height:104px;border-radius:50%;background:linear-gradient(135deg,#00c896,#00796b);display:grid;place-items:center;font-size:44px;font-weight:900;margin:0 auto 14px;color:#fff}
+.callname{font-size:28px;font-weight:900}.callstatus{color:#d1d7db;margin-top:6px;font-size:16px}
+.callctrls{position:relative;z-index:2;margin-top:auto;display:flex;justify-content:center;align-items:center;gap:16px;padding:18px 14px calc(26px + env(safe-area-inset-bottom));flex-wrap:wrap}
+.callbtn{width:60px;height:60px;border-radius:50%;font-size:25px;padding:0;display:grid;place-items:center;background:#2a3942;color:#fff}
+.callbtn.off{background:#fff;color:#111b21}.callbtn.end{background:#e53935;transform:rotate(135deg);width:68px;height:68px;font-size:30px}
+.callbtn.accept{background:#00a884;width:68px;height:68px;font-size:30px;animation:recpulse 1.2s infinite}
+.calllbl{font-size:11px;color:#d1d7db;text-align:center;margin-top:5px}
+.callcol{display:flex;flex-direction:column;align-items:center}
 </style></head><body>
 <section id="auth"><div class="card"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
 <p class="muted">Your small-team messenger.<br>Username + PIN. No phone number.</p>
@@ -134,7 +149,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v7</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="muted">Admin: @xalume • v8</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -148,7 +163,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <div id="chatView" class="hidden" style="display:flex;flex-direction:column;min-height:0;flex:1">
 <div class="chathead"><button class="iconbtn" onclick="backList()">←</button><div class="avatar" id="chatAvatar">?</div>
 <div class="grow" onclick="openChatInfo()" style="cursor:pointer"><div class="title" id="chatTitle"></div><div class="sub" id="chatSub"></div></div>
-<button class="iconbtn" title="AI tools" onclick="openAI()">✨</button><button class="iconbtn" title="Tasks" onclick="openTasks()">✓</button>
+<button class="iconbtn" id="voiceCallBtn" title="Voice call" onclick="startCall(false)">📞</button><button class="iconbtn" id="videoCallBtn" title="Video call" onclick="startCall(true)">🎥</button><button class="iconbtn" title="AI tools" onclick="openAI()">✨</button><button class="iconbtn" title="Tasks" onclick="openTasks()">✓</button>
 <button class="iconbtn" title="Chat options" onclick="chatOptions()">⋮</button></div>
 <div class="msgs" id="msgs"></div>
 <div class="composer"><div id="replyBar" class="replybar hidden"><div class="grow" id="replyText"></div><button class="ghost small" onclick="clearReply()">✕</button></div>
@@ -173,6 +188,12 @@ input,textarea,select{max-width:100%;font-size:16px}
 <button class="round" onclick="sendText()">➤</button></div>
 </div></div></main>
 </div></section>
+<div id="callOverlay" class="hidden">
+<video id="remoteVideo" autoplay playsinline></video>
+<video id="localVideo" autoplay playsinline muted class="hidden"></video>
+<div class="calltop"><div class="callavatar" id="callAvatar">?</div><div class="callname" id="callName"></div><div class="callstatus" id="callStatus"></div></div>
+<div class="callctrls" id="callCtrls"></div>
+</div>
 <div id="modalRoot"></div>
 <script>
 const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -226,6 +247,7 @@ function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
  if(me.username===ADMIN)sub(db.collection('users'),'users');else S.users=[me];
  unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
+ listenIncomingCalls();
  sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
 async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
@@ -270,6 +292,7 @@ async function openConv(id){const wasChat=histChat&&activeId===id;activeId=id;
  renderAll();setTimeout(()=>{$('msgs').scrollTop=1e9},50)}
 function backList(){if(histChat){history.back();return}$('main').classList.remove('showchat')}
 function renderChat(){const c=S.convs.find(x=>x.id===activeId);$('noChat').classList.toggle('hidden',!!c);$('chatView').classList.toggle('hidden',!c);if(!c)return;
+ $('voiceCallBtn').style.display=c.type==='dm'?'':'none';$('videoCallBtn').style.display=c.type==='dm'?'':'none';
  $('chatTitle').textContent=convTitle(c);$('chatAvatar').textContent=(convTitle(c)[0]||'?');
  const typing=Object.entries(c.typing||{}).filter(([u,t])=>u!==me.username&&now()-t<5000).map(([u])=>'@'+u);
  $('chatSub').textContent=typing.length?typing.join(', ')+' typing…':c.type==='group'?c.members.map(m=>'@'+m).join(', '):
@@ -585,6 +608,146 @@ async function addTask(){const c=activeConv(),text=$('taskText').value.trim();if
  const t={id:uid(),convId:c.id,members:[...c.members],text,done:false,created:now(),by:me.username};S.tasks.push(t);await put('tasks',t);openTasks()}
 async function toggleTask(id){const t=S.tasks.find(x=>x.id===id);t.done=!t.done;await put('tasks',t);openTasks()}
 async function deleteTask(id){S.tasks=S.tasks.filter(x=>x.id!==id);await delDoc('tasks',id);openTasks()}
+
+
+// ---- P2P voice/video calling v8 (WebRTC + Firestore signaling) ----
+const ICE_SERVERS={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun2.l.google.com:19302'}]};
+let call=null; // {id,peer,video,role,pc,stream,unsubs:[],timerInt,startedAt,timeoutInt,handled,logDone,convId}
+const handledCalls=new Set();let ringInt=0;
+function callRef(id){return fb.db.collection('calls').doc(id)}
+function ringStart(){ringStop();const beep=()=>{try{if(navigator.vibrate)navigator.vibrate([400,200,400]);
+ const ctx=ringStart.ctx||(ringStart.ctx=new (window.AudioContext||window.webkitAudioContext)());
+ const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=880;g.gain.value=0.08;
+ o.connect(g);g.connect(ctx.destination);o.start();setTimeout(()=>{try{o.stop()}catch(e){}},450)}catch(e){}};
+ beep();ringInt=setInterval(beep,1800)}
+function ringStop(){clearInterval(ringInt);ringInt=0;try{if(navigator.vibrate)navigator.vibrate(0)}catch(e){}}
+function showCall(peer,video,status){$('callOverlay').classList.remove('hidden');
+ $('callAvatar').textContent=((user(peer).name||peer)[0]||'?').toUpperCase();
+ $('callName').textContent=user(peer).name||('@'+peer);
+ $('callStatus').textContent=status;
+ $('callAvatar').style.display=video?'none':'grid';
+ $('localVideo').classList.toggle('hidden',!video)}
+function callCtrls(html){$('callCtrls').innerHTML=html}
+function inCallCtrls(){if(!call)return;
+ callCtrls(`
+ <div class="callcol"><button class="callbtn ${call.muted?'off':''}" onclick="toggleMute()">${call.muted?'🔇':'🎤'}</button><div class="calllbl">${call.muted?'Unmute':'Mute'}</div></div>
+ ${call.video?`<div class="callcol"><button class="callbtn ${call.camOff?'off':''}" onclick="toggleCam()">${call.camOff?'🚫':'📹'}</button><div class="calllbl">Camera</div></div>
+ <div class="callcol"><button class="callbtn" onclick="flipCam()">🔄</button><div class="calllbl">Flip</div></div>`:''}
+ <div class="callcol"><button class="callbtn ${call.speaker?'off':''}" onclick="toggleSpeaker()">🔊</button><div class="calllbl">Speaker</div></div>
+ <div class="callcol"><button class="callbtn end" onclick="endCall(true)">📞</button><div class="calllbl">End</div></div>`)}
+function incomingCtrls(){callCtrls(`
+ <div class="callcol"><button class="callbtn end" onclick="rejectCall()">📞</button><div class="calllbl">Reject</div></div>
+ <div class="callcol"><button class="callbtn accept" onclick="acceptCall()">📞</button><div class="calllbl">Accept</div></div>`)}
+function newPC(){const pc=new RTCPeerConnection(ICE_SERVERS);
+ pc.ontrack=e=>{const rv=$('remoteVideo');if(rv.srcObject!==e.streams[0])rv.srcObject=e.streams[0];rv.play&&rv.play().catch(()=>{})};
+ pc.onconnectionstatechange=()=>{if(!call||call.pc!==pc)return;
+  if(pc.connectionState==='connected')callConnected();
+  if(['failed','disconnected','closed'].includes(pc.connectionState)&&call.connected)
+   $('callStatus').textContent=pc.connectionState==='failed'?'Connection failed':'Reconnecting…'};
+ return pc}
+async function getMedia(video){return navigator.mediaDevices.getUserMedia({audio:true,
+ video:video?{facingMode:call&&call.facing||'user',width:{ideal:1280},height:{ideal:720}}:false})}
+function addIceListener(ref,pc,queue){return ref.onSnapshot(s=>{s.docChanges().forEach(ch=>{if(ch.type!=='added')return;
+ const cand=new RTCIceCandidate(ch.doc.data());
+ if(pc.remoteDescription)pc.addIceCandidate(cand).catch(()=>{});else queue.push(cand)})})}
+async function flushIce(pc,queue){while(queue.length){try{await pc.addIceCandidate(queue.shift())}catch(e){}}}
+function callConnected(){if(!call||call.connected)return;call.connected=true;ringStop();
+ clearTimeout(call.timeoutInt);call.startedAt=Date.now();
+ const tick=()=>{if(call)$('callStatus').textContent=fmtDur((Date.now()-call.startedAt)/1000)};
+ tick();call.timerInt=setInterval(tick,1000);inCallCtrls()}
+async function logCall(text){if(!call||call.role!=='caller'||call.logDone||!call.convId)return;call.logDone=true;
+ const c=S.convs.find(x=>x.id===call.convId);if(!c)return;
+ const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],
+  reactions:{},starredBy:[],replyTo:null,scheduledAt:null,type:'text',text};
+ S.messages.push(m);try{await put('messages',m)}catch(e){}renderAll()}
+async function startCall(video){const c=activeConv();if(!c)return;
+ if(c.type!=='dm')return alert('Calling is 1-to-1 only. Open a personal chat to call.');
+ if(mode!=='firebase')return alert('Calling needs Team sync (Firebase). Local Mode cannot call.');
+ if(call)return alert('Already in a call.');
+ const peer=c.members.find(m=>m!==me.username);if(!peer)return;
+ call={id:uid(),peer,video,role:'caller',convId:c.id,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
+ try{call.stream=await getMedia(video)}catch(e){call=null;
+  return alert((video?'Camera + microphone':'Microphone')+' permission needed to call.')}
+ showCall(peer,video,video?'Video calling…':'Calling…');inCallCtrls();
+ if(video)$('localVideo').srcObject=call.stream;
+ const pc=call.pc=newPC();call.stream.getTracks().forEach(t=>pc.addTrack(t,call.stream));
+ const ref=callRef(call.id);
+ pc.onicecandidate=e=>{if(e.candidate)ref.collection('callerCandidates').add(e.candidate.toJSON()).catch(()=>{})};
+ try{const offer=await pc.createOffer();await pc.setLocalDescription(offer);
+  await ref.set({caller:me.username,callee:peer,members:[me.username,peer],type:video?'video':'audio',
+   status:'ringing',offer:{type:offer.type,sdp:offer.sdp},created:now()});
+ }catch(e){alert('Call failed: '+e.message);cleanupCall();return}
+ call.timeoutInt=setTimeout(async()=>{if(call&&!call.connected){
+  try{await ref.update({status:'missed',endedAt:now()})}catch(e){}
+  await logCall((video?'🎥 Video':'📞 Voice')+' call • No answer');cleanupCall()}},45000);
+ call.unsubs.push(ref.onSnapshot(async d=>{if(!call||!d.exists)return;const data=d.data();
+  if(data.answer&&!pc.remoteDescription){try{await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+   await flushIce(pc,call.queue);$('callStatus').textContent='Connecting…'}catch(e){}}
+  if(data.status==='rejected'){ringStop();$('callStatus').textContent='Call declined';
+   await logCall((video?'🎥 Video':'📞 Voice')+' call • Declined');setTimeout(cleanupCall,1200)}
+  if(data.status==='ended'&&call.connected){await logCall((video?'🎥 Video':'📞 Voice')+' call • '+fmtDur((Date.now()-call.startedAt)/1000));cleanupCall()}}));
+ call.unsubs.push(addIceListener(ref.collection('calleeCandidates'),pc,call.queue))}
+function listenIncomingCalls(){if(mode!=='firebase'||!me)return;
+ unsubs.push(fb.db.collection('calls').where('callee','==',me.username).onSnapshot(s=>{
+  s.docChanges().forEach(ch=>{if(ch.type!=='added'&&ch.type!=='modified')return;
+   const d={id:ch.doc.id,...ch.doc.data()};
+   if(d.status!=='ringing'||handledCalls.has(d.id))return;
+   if(now()-d.created>60000)return; // stale ring
+   handledCalls.add(d.id);
+   if(call){callRef(d.id).update({status:'rejected',reason:'busy',endedAt:now()}).catch(()=>{});return}
+   const video=d.type==='video';
+   call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
+   showCall(d.caller,video,'Sahaab '+(video?'video':'voice')+' call…');incomingCtrls();ringStart();
+   call.timeoutInt=setTimeout(()=>{if(call&&call.role==='callee'&&!call.connected)cleanupCall()},50000);
+   call.unsubs.push(callRef(d.id).onSnapshot(doc=>{if(!call||call.id!==d.id||!doc.exists)return;
+    const st=doc.data().status;
+    if((st==='missed'||st==='ended')&&!call.connected)cleanupCall();
+    if(st==='ended'&&call.connected)cleanupCall()}));
+  })},e=>console.error('calls',e)))}
+async function acceptCall(){if(!call||call.role!=='callee')return;ringStop();clearTimeout(call.timeoutInt);
+ const video=call.video,ref=callRef(call.id);
+ try{call.stream=await getMedia(video)}catch(e){
+  alert((video?'Camera + microphone':'Microphone')+' permission needed to answer.');
+  try{await ref.update({status:'rejected',endedAt:now()})}catch(x){}cleanupCall();return}
+ showCall(call.peer,video,'Connecting…');inCallCtrls();
+ if(video)$('localVideo').srcObject=call.stream;
+ const pc=call.pc=newPC();call.stream.getTracks().forEach(t=>pc.addTrack(t,call.stream));
+ pc.onicecandidate=e=>{if(e.candidate)ref.collection('calleeCandidates').add(e.candidate.toJSON()).catch(()=>{})};
+ try{await pc.setRemoteDescription(new RTCSessionDescription(call.offer));
+  const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
+  await ref.update({answer:{type:answer.type,sdp:answer.sdp},status:'accepted',acceptedAt:now()});
+ }catch(e){alert('Call failed: '+e.message);cleanupCall();return}
+ call.unsubs.push(addIceListener(ref.collection('callerCandidates'),pc,call.queue));
+ await flushIce(pc,call.queue)}
+async function rejectCall(){if(!call)return;ringStop();
+ try{await callRef(call.id).update({status:'rejected',endedAt:now()})}catch(e){}cleanupCall()}
+async function endCall(notify){if(!call)return;const wasConnected=call.connected,video=call.video;
+ const dur=wasConnected?fmtDur((Date.now()-call.startedAt)/1000):null;
+ if(notify){try{await callRef(call.id).update({status:wasConnected?'ended':'missed',endedAt:now()})}catch(e){}}
+ if(call.role==='caller')await logCall((video?'🎥 Video':'📞 Voice')+' call'+(dur?' • '+dur:' • Cancelled'));
+ cleanupCall()}
+function cleanupCall(){ringStop();if(!call){$('callOverlay').classList.add('hidden');return}
+ clearTimeout(call.timeoutInt);clearInterval(call.timerInt);
+ (call.unsubs||[]).forEach(f=>{try{f()}catch(e){}});
+ if(call.stream)call.stream.getTracks().forEach(t=>t.stop());
+ if(call.pc)try{call.pc.close()}catch(e){}
+ call=null;$('remoteVideo').srcObject=null;$('localVideo').srcObject=null;
+ $('callOverlay').classList.add('hidden')}
+function toggleMute(){if(!call||!call.stream)return;call.muted=!call.muted;
+ call.stream.getAudioTracks().forEach(t=>t.enabled=!call.muted);inCallCtrls()}
+function toggleCam(){if(!call||!call.stream)return;call.camOff=!call.camOff;
+ call.stream.getVideoTracks().forEach(t=>t.enabled=!call.camOff);inCallCtrls()}
+async function flipCam(){if(!call||!call.stream||!call.pc)return;
+ call.facing=call.facing==='user'?'environment':'user';
+ try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:call.facing}});
+  const nt=s.getVideoTracks()[0];const sender=call.pc.getSenders().find(x=>x.track&&x.track.kind==='video');
+  if(sender)await sender.replaceTrack(nt);
+  call.stream.getVideoTracks().forEach(t=>{t.stop();call.stream.removeTrack(t)});
+  call.stream.addTrack(nt);nt.enabled=!call.camOff;$('localVideo').srcObject=call.stream;
+ }catch(e){alert('Cannot flip camera on this phone.')}}
+async function toggleSpeaker(){if(!call)return;call.speaker=!call.speaker;const rv=$('remoteVideo');
+ if(rv.setSinkId){try{await rv.setSinkId(call.speaker?'':'default')}catch(e){}}
+ inCallCtrls()}
 
 </script>
 </body></html>
