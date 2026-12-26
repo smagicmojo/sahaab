@@ -1,5 +1,5 @@
 rules_version = '2';
-// Sahaab rules v5 (2026-12-26) — v4 + calls collection for P2P
+// Sahaab rules v6 (2026-12-26) — v5 + pushQueue for notifications
 // voice/video calling signaling (offer/answer/ICE candidates).
 // Publish EXACTLY this file in Firebase Console > project sahaab-30305 >
 // Firestore Database > Rules. Minimal signed-in team model, as v4.

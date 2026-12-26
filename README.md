@@ -44,3 +44,26 @@ Notes:
 Repo **Settings → Pages → Build and deployment → Deploy from a branch → `main` / (root)**.
 Then the app is public at https://smagicmojo.github.io/sahaab/ — team members
 open the link in any browser, no Muse account needed. Add to Home Screen to use like an app.
+
+## Push notifications (v14) — message/call alerts when phone is locked
+The app now includes `firebase-messaging-sw.js`, notification permission
+(Profile → Enable notifications, or tap the banner), FCM token saving to the
+user profile (`fcmTokens`), foreground/background handling, and a
+`pushQueue` Firestore collection written on every message/call.
+
+**One setup step for closed-app alerts:** a browser app cannot send push by
+itself (that needs a server secret, which must never be in this public repo).
+1. Firebase Console → Project settings → Cloud Messaging → Web configuration
+   → **Web Push certificates → Generate key pair**. Copy the key into
+   `config.js` as `vapidKey`, commit/push.
+2. Publish `firestore.rules` v6 (adds `pushQueue`).
+3. Deploy a tiny sender that watches `pushQueue` and sends FCM HTTP v1:
+   Firebase Cloud Functions (needs Blaze plan) or a free Cloudflare Worker
+   with the Firebase service-account key stored as a Worker secret.
+   It reads each queue doc, looks up recipients' `fcmTokens`, sends
+   data `{title, body, kind, convId, callId}`, then marks `sent:true`.
+
+Until step 3 exists: alerts show while Sahaab is open/background (Android
+browser/PWA + iPhone Home Screen app, iOS 16.4+), but a fully closed app
+cannot ring. Android APK (WebView) cannot receive Web Push — it needs native
+FCM (Android app registered in Firebase + `google-services.json` + sender).

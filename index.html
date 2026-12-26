@@ -5,6 +5,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
 <style>
 *{box-sizing:border-box}html,body{height:100%}body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b141a;color:#e9edef}
 button,input,textarea,select{font:inherit}button{cursor:pointer;border:0;border-radius:12px;padding:10px 14px;background:#00a884;color:#fff;font-weight:700}
@@ -170,7 +171,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 13</p></div></section>
+<p class="authver">Sahaab &bull; Version 14</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -315,7 +316,7 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
  }catch(e){err.textContent=e.message||String(e)}}
 async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
- const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{S[key]=s.docs.map(d=>({id:d.id,...d.data()}));renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
+ const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{if(key==='messages')s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});S[key]=s.docs.map(d=>({id:d.id,...d.data()}));renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
  if(me.username===ADMIN){unsubs.push(db.collection('users').onSnapshot(s=>{S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=true;renderAll();cleanupGhostChats()},e=>console.error('users',e)))}else S.users=[me];
  unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cleanupGhostChats()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
@@ -331,7 +332,7 @@ function enterApp(){entered=true;try{history.replaceState({sahaab:'home'},'')}ca
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
- heartbeat();if(!window._hbTimer){window._hbTimer=setInterval(heartbeat,30000);setInterval(()=>{renderAll();scheduleMediaCleanup()},60000)}renderAll();scheduleMediaCleanup()}
+ initPush();heartbeat();if(!window._hbTimer){window._hbTimer=setInterval(heartbeat,30000);setInterval(()=>{renderAll();scheduleMediaCleanup()},60000)}renderAll();scheduleMediaCleanup()}
 async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();const{blocked,blockedAt,blockedBy,...safe}=me;await put('users',safe)}
 function user(u){return S.users.find(x=>x.username===u)||{username:u,name:u,lastSeen:0}}
 function isOnline(u){return now()-(user(u).lastSeen||0)<90000}
@@ -417,7 +418,7 @@ async function addMsg(part){const c=activeConv();if(!c)return;
  const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],reactions:{},starredBy:[],
   replyTo:replyTo?{id:replyTo.id,text:preview(replyTo),sender:replyTo.sender}:null,scheduledAt:sched&&sched>now()?sched:null,...part};
  if(isMedia(m))m.mediaExpiresAt=(m.scheduledAt||m.created)+MEDIA_TTL;
- S.messages.push(m);await put('messages',m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50)}
+ S.messages.push(m);await put('messages',m);queuePush(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50)}
 async function sendText(){const t=$('composer').value.trim();if(!t)return;$('composer').value='';
  if(editing){const m=S.messages.find(x=>x.id===editing);m.text=t;m.edited=true;editing=null;await put('messages',m);renderAll();return}
  await addMsg({type:'text',text:t})}
@@ -704,7 +705,10 @@ function openProfile(){modal(`<h2>Profile</h2><div class="avatar" style="width:7
  <label>🔔 Ringtone (incoming call)</label>
  <div style="display:flex;gap:8px"><select id="ringSel" style="flex:1">${RINGTONES.map(t=>`<option value="${t.id}" ${getRingtone()===t.id?'selected':''}>${t.name}</option>`).join('')}</select>
  <button class="ghost" onclick="previewRingtone()">▶ Preview</button></div>
- <p class="muted">Tap Preview once — iPhone needs a tap before sound can play. Keep Sahaab open for calls to ring.</p>
+ <p class="muted">Tap Preview once — iPhone needs a tap before sound can play.</p>
+ <label>🔔 Notifications (message + call, phone locked)</label>
+ <button class="ghost" style="width:100%" onclick="enableNotifications(true)">Enable notifications</button>
+ <p class="muted" id="pushStatus">${pushStatusText()}</p>
  <button style="width:100%;margin-top:14px" onclick="saveProfile()">Save</button>
  <div class="grid2" style="margin-top:10px"><button class="ghost" onclick="document.body.classList.toggle('light')">Light / Dark</button>
  <button class="danger" onclick="logout()">Logout</button></div>`)}
@@ -915,7 +919,7 @@ async function startCall(video){const c=activeConv();if(!c)return;
  pc.onicecandidate=e=>{if(e.candidate)ref.collection('callerCandidates').add(e.candidate.toJSON()).catch(()=>{})};
  try{const offer=await pc.createOffer();await pc.setLocalDescription(offer);
   await ref.set({caller:me.username,callee:peer,members:[me.username,peer],type:video?'video':'audio',
-   status:'ringing',offer:{type:offer.type,sdp:offer.sdp},created:now()});
+   status:'ringing',offer:{type:offer.type,sdp:offer.sdp},created:now()});queuePushCall(peer,video,call.id,c.id);
  }catch(e){alert('Call failed: '+e.message);cleanupCall();return}
  call.timeoutInt=setTimeout(async()=>{if(call&&!call.connected){
   try{await ref.update({status:'missed',endedAt:now()})}catch(e){}
@@ -938,7 +942,7 @@ function listenIncomingCalls(){if(mode!=='firebase'||!me)return;
    if(call){callRef(d.id).update({status:'rejected',reason:'busy',endedAt:now()}).catch(()=>{});return}
    const video=d.type==='video';
    call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
-   showCall(d.caller,video,'Sahaab '+(video?'video':'voice')+' call…');incomingCtrls();ringStart();
+   showCall(d.caller,video,'Sahaab '+(video?'video':'voice')+' call…');incomingCtrls();ringStart();if(document.hidden)showLocalNotification('📞 Sahaab call',(user(d.caller).name||d.caller)+' is calling…',{tag:'call-'+d.id,requireInteraction:true});
    call.timeoutInt=setTimeout(()=>{if(call&&call.role==='callee'&&!call.connected)cleanupCall()},50000);
    call.unsubs.push(callRef(d.id).onSnapshot(doc=>{if(!call||call.id!==d.id||!doc.exists)return;
     const st=doc.data().status;
@@ -992,5 +996,81 @@ async function toggleSpeaker(){if(!call)return;call.speaker=!call.speaker;const 
 
 
 restoreSession();
+
+// v14 push notifications: Web Push / FCM token + service worker + local
+// notifications while app is alive in background. True closed-app push is
+// sent by a server reading pushQueue (see README) — no secret in this app.
+let swReg=null,pushInitDone=false;
+function pushStatusText(){
+ if(!('Notification' in window))return 'Notifications are not supported in this browser. On iPhone, add Sahaab to Home Screen first (iOS 16.4+).';
+ if(Notification.permission==='granted')return me?.fcmToken?'✅ Notifications ON for this device.':'✅ Permission allowed. Tap Enable to finish connecting this device.';
+ if(Notification.permission==='denied')return '❌ Notifications blocked. Allow them in phone/browser site settings, then tap Enable.';
+ return 'Tap Enable and Allow — then message/call alerts can reach this phone.'}
+function pushStatusRefresh(){const e=$('pushStatus');if(e)e.textContent=pushStatusText()}
+async function registerPushSW(){
+ if(!('serviceWorker' in navigator))return null;
+ try{swReg=await navigator.serviceWorker.register('firebase-messaging-sw.js',{scope:'./'});
+  await navigator.serviceWorker.ready;return swReg}catch(e){console.warn('SW',e);return null}}
+async function initPush(){
+ if(pushInitDone)return;pushInitDone=true;
+ const reg=await registerPushSW();
+ // Banner prompt (user tap = permission gesture)
+ if(mode==='firebase'&&'Notification' in window&&Notification.permission==='default'){
+  const b=$('modeBanner');b.classList.remove('hidden');
+  b.innerHTML='🔔 <u>Tap here to enable message & call notifications</u>';
+  b.style.cursor='pointer';b.onclick=async()=>{await enableNotifications(true);b.classList.add('hidden')}}
+ if('Notification' in window&&Notification.permission==='granted')enableNotifications(false);
+ if(reg&&navigator.serviceWorker)navigator.serviceWorker.addEventListener('message',e=>{
+  if(e.data?.type==='OPEN_CHAT'&&e.data.convId){const c=S.convs.find(x=>x.id===e.data.convId);if(c)openConv(c.id)}});
+ // Deep link from notification click
+ const q=new URLSearchParams(location.search).get('chat');
+ if(q)setTimeout(()=>{if(S.convs.some(c=>c.id===q))openConv(q)},1200)}
+async function enableNotifications(manual){
+ try{
+  if(!('Notification' in window)){if(manual)alert('Notifications not supported here. iPhone: open Sahaab in Safari → Share → Add to Home Screen, then open that icon and enable.');return}
+  const perm=await Notification.requestPermission();
+  if(perm!=='granted'){if(manual)alert('Notification permission not allowed. Allow it in site settings.');pushStatusRefresh();return}
+  const reg=swReg||await registerPushSW();
+  // Foreground FCM messages -> local notification if hidden
+  if(mode==='firebase'&&firebase.messaging&&firebase.messaging.isSupported()){
+   const messaging=firebase.messaging();
+   messaging.onMessage(payload=>{const d=payload.data||{},n=payload.notification||{};
+    if(document.hidden)showLocalNotification(n.title||d.title||'Sahaab',n.body||d.body||'New message',{tag:d.tag||'sahaab'})});
+   if(cfg.vapidKey){
+    const token=await messaging.getToken({vapidKey:cfg.vapidKey,serviceWorkerRegistration:reg});
+    if(token&&me){me.fcmToken=token;
+     await fb.db.collection('users').doc(me.username).set(
+      {fcmToken:token,fcmTokens:firebase.firestore.FieldValue.arrayUnion(token),
+       pushEnabledAt:now(),pushPlatform:navigator.userAgent.slice(0,120)},{merge:true});
+     if(manual)alert('✅ Notifications ON. This device is connected for message & call alerts.')}
+   }else if(manual)alert('✅ Notification permission ON.\n\nOne setup step is still needed for closed-app alerts (Web Push key). Alerts will show while Sahaab is open in background until then.')}
+  else if(manual)alert('✅ Notifications ON for this device.');
+ }catch(e){console.warn('push',e);if(manual)alert('Could not enable notifications: '+e.message)}
+ pushStatusRefresh()}
+async function showLocalNotification(title,body,opts={}){
+ if(!('Notification' in window)||Notification.permission!=='granted')return;
+ const reg=swReg||await registerPushSW();
+ const o={body,icon:'icon.svg',badge:'icon.svg',tag:opts.tag||'sahaab',renotify:true,
+  requireInteraction:!!opts.requireInteraction,vibrate:[200,100,200],data:{convId:opts.convId||'',url:'./'}};
+ try{if(reg)await reg.showNotification(title,o);else new Notification(title,o)}catch(e){}}
+let appEnteredAt=Date.now();
+function maybeLocalNotify(m){
+ if(!me||!m||m.sender===me.username||m.created<appEnteredAt-5000)return;
+ if(!document.hidden)return; // foreground: chat UI + ringtone already show it
+ if(m.scheduledAt&&m.scheduledAt>now())return;
+ showLocalNotification('💬 '+(user(m.sender).name||m.sender),preview(m),{tag:'msg-'+m.convId,convId:m.convId})}
+// Queue for the push sender server (Cloud Function / Worker). No secret here.
+async function queuePush(m){
+ if(mode!=='firebase'||!me)return;
+ const to=m.members.filter(x=>x!==me.username);if(!to.length)return;
+ try{await fb.db.collection('pushQueue').add({kind:'message',to,from:me.username,
+  title:'💬 '+(me.name||me.username),body:preview(m).slice(0,140),convId:m.convId,
+  created:now(),sent:false})}catch(e){console.warn('pushQueue',e)}}
+async function queuePushCall(peer,video,callId,convId){
+ if(mode!=='firebase'||!me)return;
+ try{await fb.db.collection('pushQueue').add({kind:'call',to:[peer],from:me.username,
+  title:video?'🎥 Sahaab video call':'📞 Sahaab call',
+  body:(me.name||me.username)+' is calling…',convId,callId,created:now(),sent:false})}catch(e){}}
+
 </script>
 </body></html>
