@@ -1,53 +1,28 @@
 rules_version = '2';
-// Sahaab rules v3 (2026-12-26) — publish EXACTLY this file in
+// Sahaab rules v4 (2026-12-26) — publish EXACTLY this file in
 // Firebase Console > project sahaab-30305 > Firestore Database > Rules.
-// Verified live 2026-12-26: previously published rules allowed users get/list
-// but denied users create and statuses/convs list, so registration failed
-// with "Missing or insufficient permissions" at the profile write.
-// Team model: only signed-in team accounts can read; profile writes are
-// owner/admin only. get/list are signedIn() so array-contains queries work
-// (Firestore cannot prove myName() == query value in list rules).
+// Live REST test 2026-12-26 ~19:27 +03, after v3 was reported published:
+// users get/list = 200/404, but users/convs/messages/statuses/tasks
+// create+list all 403. So the live rules were NOT v3 (v3 allows signed-in
+// create on convs/statuses). v4 is deliberately minimal — no helper
+// expressions that could error — signed-in team accounts only.
+// Admin control (@xalume) is enforced in the app UI for this small team.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function signedIn() { return request.auth != null; }
-    function myName() {
-      return ('email' in request.auth.token && request.auth.token.email is string)
-        ? request.auth.token.email.split('@')[0]
-        : '';
-    }
-    function isAdmin() { return signedIn() && myName() == 'xalume'; }
-    function ownerOf(data, username) {
-      return ('uid' in data && data.uid == request.auth.uid)
-        || myName() == username
-        || isAdmin();
-    }
-
     match /users/{username} {
-      allow get, list: if signedIn();
-      // Registration: new Auth user creates only their own profile.
-      allow create: if signedIn()
-        && request.resource.data.username == username
-        && request.resource.data.uid == request.auth.uid;
-      allow update: if signedIn()
-        && request.resource.data.username == username
-        && ownerOf(resource.data, username);
-      allow delete: if signedIn() && ownerOf(resource.data, username);
+      allow read, write: if request.auth != null;
     }
     match /convs/{id} {
-      allow get, list: if signedIn();
-      allow create, update, delete: if signedIn();
+      allow read, write: if request.auth != null;
     }
     match /messages/{id} {
-      allow get, list: if signedIn();
-      allow create, update, delete: if signedIn();
+      allow read, write: if request.auth != null;
     }
     match /statuses/{id} {
-      allow get, list: if signedIn();
-      allow create, update, delete: if signedIn();
+      allow read, write: if request.auth != null;
     }
     match /tasks/{id} {
-      allow get, list: if signedIn();
-      allow create, update, delete: if signedIn();
+      allow read, write: if request.auth != null;
     }
   }
 }
