@@ -149,6 +149,9 @@ input,textarea,select{max-width:100%;font-size:16px}
 .msg{touch-action:pan-y;transition:transform .15s}
 .msg .swipereply{position:absolute;left:-34px;top:50%;transform:translateY(-50%);opacity:0;font-size:20px}
 body.light .swiperow,body.light .swiperow .row{background:#fff}
+/* v11: visible delete/menu buttons (no need to discover long-press) */
+.msg{padding-right:34px}.msgmenu{position:absolute;top:2px;right:2px;width:30px;height:30px;padding:0;border-radius:50%;background:transparent;color:#aebac1;font-size:18px;line-height:1}
+.rowmenu{flex:0 0 auto;width:34px;height:34px;padding:0;border-radius:50%;background:transparent;color:#aebac1;font-size:19px}
 </style></head><body>
 <section id="auth"><div class="card"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
 <p class="muted">Your small-team messenger.<br>Username + PIN. No phone number.</p>
@@ -159,7 +162,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v10</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="muted">Admin: @xalume • v11</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -174,7 +177,7 @@ body.light .swiperow,body.light .swiperow .row{background:#fff}
 <div class="chathead"><button class="iconbtn" onclick="backList()">←</button><div class="avatar" id="chatAvatar">?</div>
 <div class="grow" onclick="openChatInfo()" style="cursor:pointer"><div class="title" id="chatTitle"></div><div class="sub" id="chatSub"></div></div>
 <button class="iconbtn" id="voiceCallBtn" title="Voice call" onclick="startCall(false)">📞</button><button class="iconbtn" id="videoCallBtn" title="Video call" onclick="startCall(true)">🎥</button><button class="iconbtn" title="AI tools" onclick="openAI()">✨</button><button class="iconbtn" title="Tasks" onclick="openTasks()">✓</button>
-<button class="iconbtn" title="Chat options" onclick="chatOptions()">⋮</button></div>
+<button class="iconbtn" title="Delete chat" style="color:#ff8a80" onclick="chatOptions()">🗑</button><button class="iconbtn" title="Chat options" onclick="chatOptions()">⋮</button></div>
 <div class="msgs" id="msgs"></div>
 <div class="composer"><div id="replyBar" class="replybar hidden"><div class="grow" id="replyText"></div><button class="ghost small" onclick="clearReply()">✕</button></div>
 <div id="schedBar" class="replybar hidden"><span>⏰ Schedule</span><input type="datetime-local" id="schedAt"><button class="ghost small" onclick="toggleSched(false)">✕</button></div>
@@ -213,6 +216,34 @@ let S={users:[],convs:[],messages:[],statuses:[],tasks:[]};let usersLoaded=false
 const cfg=window.SAHAAB_FIREBASE_CONFIG||{}; const hasFb=!!(cfg.apiKey&&cfg.projectId);
 if(hasFb){try{firebase.initializeApp(cfg);fb={auth:firebase.auth(),db:firebase.firestore()};mode='firebase'}catch(e){console.error(e)}}
 $('authBanner').textContent=mode==='firebase'?'Team sync ON':'Local Mode — testing on this device only. Connect Firebase in config.js for team sync.';
+// v11 persistent login: stay logged in after app close / phone restart.
+// Firebase LOCAL persistence + restore session on reopen (no PIN again).
+// Only explicit Logout / Clear device / admin block signs out.
+let restoring=false,entered=false;
+async function ensurePersistence(){if(mode!=='firebase')return;
+ try{await fb.auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL)}catch(e){console.warn('persistence',e)}}
+function rememberMe(){if(me)localStorage.setItem('sahaab_me',me.username)}
+function forgetMe(){localStorage.removeItem('sahaab_me');sessionStorage.removeItem('sahaab_me')}
+async function restoreSession(){
+ if(mode==='local'){const u=localStorage.getItem('sahaab_me');
+   const found=u&&S.users.find(x=>x.username===u&&!x.blocked);
+   if(found){me=found;enterApp()}return}
+ restoring=true;$('authBtn').disabled=true;$('authBtn').textContent='Opening Sahaab…';
+ await ensurePersistence();
+ fb.auth.onAuthStateChanged(async user=>{
+  if(!user){restoring=false;if(!entered){$('authBtn').disabled=false;$('authBtn').textContent=authMode==='login'?'Login':'Create account'}return}
+  if(entered||me)return; // already in app (manual login path)
+  try{const u=(user.email||'').split('@')[0];if(!u)throw new Error('no user');
+   const d=await fb.db.collection('users').doc(u).get();
+   if(d.exists&&d.data().blocked){forgetMe();await fb.auth.signOut();
+     $('authErr').textContent='This account is blocked by admin @xalume.';return}
+   me=d.exists?{uid:user.uid,...d.data()}:{username:u,uid:user.uid,name:u,about:'',lastSeen:now(),joined:now()};
+   if(!d.exists||!d.data().uid)await fb.db.collection('users').doc(u).set(me,{merge:true});
+   rememberMe();startFirebase();enterApp();
+  }catch(e){console.error('restore',e);restoring=false;
+   $('authBtn').disabled=false;$('authBtn').textContent='Login'}
+ });
+}
 async function hash(s){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function loadLocal(){try{S=JSON.parse(localStorage.getItem('sahaab_db_v1'))||S}catch(e){} }
 function saveLocal(){if(mode==='local')localStorage.setItem('sahaab_db_v1',JSON.stringify(S))}
@@ -239,7 +270,7 @@ async function cleanupExpiredMedia(){if(!me||mediaCleanupRunning)return;
    if(mode==='firebase'){try{await fb.db.collection('statuses').doc(x.id).update({data:firebase.firestore.FieldValue.delete(),mediaDeleted:true})}catch(e){await put('statuses',x)}}}
   if(mode==='local')saveLocal();renderAll();
  }catch(e){console.error('media cleanup',e)}finally{mediaCleanupRunning=false}}
-async function clearDevice(){try{if(fb)await fb.auth.signOut()}catch(e){}localStorage.removeItem('sahaab_db_v1');sessionStorage.removeItem('sahaab_me');location.reload()}
+async function clearDevice(){try{if(fb)await fb.auth.signOut()}catch(e){}localStorage.removeItem('sahaab_db_v1');forgetMe();location.reload()}
 function authTab(t){authMode=t;$('tabLogin').classList.toggle('on',t==='login');$('tabReg').classList.toggle('on',t==='reg');$('nameWrap').classList.toggle('hidden',t==='login');$('authBtn').textContent=t==='login'?'Login':'Create account';checkUserHint()}
 function cleanUser(v){return v.trim().toLowerCase().replace(/^@/,'').replace(/[^a-z0-9_]/g,'')}
 function checkUserHint(){const u=cleanUser($('authUser').value);const h=$('userHint');if(!u){h.textContent='';return}
@@ -249,7 +280,7 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
  if(u.length<3)return err.textContent='Username must be at least 3 characters.';
  if(!/^\d{6}$/.test(pin))return err.textContent='PIN must be 6 digits.';
  try{
-  if(mode==='firebase'){const email=u+'@sahaab.local',pass=pin+'#Sahaab!';
+  if(mode==='firebase'){await ensurePersistence();const email=u+'@sahaab.local',pass=pin+'#Sahaab!';
    if(authMode==='reg'){let cred;
     try{cred=await fb.auth.createUserWithEmailAndPassword(email,pass)}
     catch(e){if(e.code!=='auth/email-already-in-use')throw e;
@@ -272,7 +303,7 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
     me={username:u,name,about:'Hey, I am on Sahaab',pinHash,lastSeen:now(),joined:now()};S.users.push(me);saveLocal();}
    else{me=S.users.find(x=>x.username===u&&x.pinHash===pinHash);if(!me)throw new Error('Wrong username or PIN');if(me.blocked)throw new Error('This account is blocked by admin @xalume.')}
   }
-  sessionStorage.setItem('sahaab_me',me.username);enterApp();
+  rememberMe();enterApp();
  }catch(e){err.textContent=e.message||String(e)}}
 async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
@@ -284,15 +315,15 @@ function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
  unsubs.push(db.collection('users').doc(me.username).onSnapshot(async d=>{if(!d.exists)return;
   const data=d.data();me.blocked=!!data.blocked;
   if(data.blocked&&me.username!==ADMIN){cleanupCall();alert('This account is blocked by admin @xalume.');
-   try{await fb.auth.signOut()}catch(e){}sessionStorage.removeItem('sahaab_me');location.reload()}},e=>console.error('me',e)));
+   try{await fb.auth.signOut()}catch(e){}forgetMe();location.reload()}},e=>console.error('me',e)));
  sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
 async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
-function enterApp(){try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
+function enterApp(){entered=true;try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
- heartbeat();setInterval(heartbeat,30000);setInterval(()=>{renderAll();scheduleMediaCleanup()},60000);renderAll();scheduleMediaCleanup()}
+ heartbeat();if(!window._hbTimer){window._hbTimer=setInterval(heartbeat,30000);setInterval(()=>{renderAll();scheduleMediaCleanup()},60000)}renderAll();scheduleMediaCleanup()}
 async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();const{blocked,blockedAt,blockedBy,...safe}=me;await put('users',safe)}
 function user(u){return S.users.find(x=>x.username===u)||{username:u,name:u,lastSeen:0}}
 function isOnline(u){return now()-(user(u).lastSeen||0)<90000}
@@ -327,7 +358,7 @@ function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let 
    <div class="row ${c.id===activeId?'on':''}" data-conv="${c.id}" onclick="rowClick(event,'${c.id}')" oncontextmenu="chatMenu(event,'${c.id}')"
     ontouchstart="chatTouchStart(event,'${c.id}')" ontouchmove="chatTouchMove(event)" ontouchend="chatTouchEnd(event)"><div class="avatar">${esc(convTitle(c)[0]||'?')}${other&&isOnline(other)?'<span class="dot"></span>':''}</div>
    <div class="grow"><div class="title">${(c.pinnedBy||[]).includes(me.username)?'📌 ':''}${esc(convTitle(c))} ${(c.mutedBy||[]).includes(me.username)?'🔇':''}</div>
-   <div class="sub">${esc(preview(m))}</div></div><div style="text-align:right"><div class="sub">${m?fmtTime(m.created):''}</div>${u?`<span class="badge">${u}</span>`:''}</div></div></div>`}).join('')
+   <div class="sub">${esc(preview(m))}</div></div><div style="text-align:right"><div class="sub">${m?fmtTime(m.created):''}</div>${u?`<span class="badge">${u}</span>`:''}</div><button class="rowmenu" title="Chat options / Delete" onclick="event.stopPropagation();chatMenu('${c.id}')">⋮</button></div></div>`}).join('')
   ||'<div class="empty">No chats yet<br><br><button onclick="openNewChat()">Start a chat</button></div>';}
  $('chatList').innerHTML=html}
 let histChat=false;
@@ -357,7 +388,7 @@ function msgHtml(c,m){const mine=m.sender===me.username;let body='';
   body=`<b>📊 ${esc(m.text)}</b>`+m.poll.options.map((o,i)=>`<div style="margin-top:8px"><button class="ghost small" style="width:100%;text-align:left" onclick="vote('${m.id}',${i})">${o.votes.includes(me.username)?'✓ ':''}${esc(o.text)} • ${o.votes.length}</button><div class="pollbar"><i style="width:${o.votes.length/tot*100}%"></i></div></div>`).join('')}
  else body=esc(m.text).replace(/\n/g,'<br>');
  const reacts=Object.entries(m.reactions||{}).filter(([,v])=>v.length).map(([e,v])=>`<span class="react">${e} ${v.length}</span>`).join(' ');
- return`<div class="msg ${mine?'me':''} ${selectedMsg===m.id?'sel':''}" data-msg="${m.id}" onclick="msgClick('${m.id}')" oncontextmenu="msgMenu(event,'${m.id}')" ontouchstart="lpStart(event,'${m.id}')" ontouchend="lpEnd(event,'${m.id}')" ontouchmove="lpMove(event,'${m.id}')"><span class="swipereply">↩</span>
+ return`<div class="msg ${mine?'me':''} ${selectedMsg===m.id?'sel':''}" data-msg="${m.id}" onclick="msgClick('${m.id}')" oncontextmenu="msgMenu(event,'${m.id}')" ontouchstart="lpStart(event,'${m.id}')" ontouchend="lpEnd(event,'${m.id}')" ontouchmove="lpMove(event,'${m.id}')"><span class="swipereply">↩</span><button class="msgmenu" title="Message options / Delete" onclick="event.stopPropagation();msgMenu(event,'${m.id}')">⋯</button>
  ${c.type==='group'&&!mine?`<div class="sub" style="color:#00e5a0">@${esc(m.sender)}</div>`:''}
  ${m.replyTo?`<div class="quote">${esc(m.replyTo.text||'Message')}</div>`:''}${m.forwarded?'<div class="sub">↪ Forwarded</div>':''}
  <div>${body}</div>${reacts}
@@ -610,6 +641,8 @@ async function sendPoll(){const q=$('pollQ').value.trim(),opts=$('pollO').value.
  await addMsg({type:'poll',text:q,poll:{options:opts.map(text=>({text,votes:[]}))}})}
 async function chatOptions(){const c=activeConv();if(!c)return;const tgl=async(k)=>{c[k]=c[k]||[];c[k]=c[k].includes(me.username)?c[k].filter(x=>x!==me.username):[...c[k],me.username];await put('convs',c);closeModal();renderAll()};
  window._tgl=tgl;modal(`<h2>${esc(convTitle(c))}</h2>
+ <button class="danger" style="width:100%;margin-bottom:8px" onclick="closeModal();deleteChatForMe('${c.id}')">🗑 Delete chat for me</button>
+ ${me.username===ADMIN||(c.type==='group'&&canManage(c))?`<button class="danger" style="width:100%;margin-bottom:12px" onclick="closeModal();deleteChatEveryone('${c.id}')">🗑 Delete chat for everyone (permanent)</button>`:''}
  <div class="grid2"><button class="ghost" onclick="_tgl('mutedBy')">${(c.mutedBy||[]).includes(me.username)?'Unmute':'Mute'}</button>
  <button class="ghost" onclick="_tgl('archivedBy')">${(c.archivedBy||[]).includes(me.username)?'Unarchive':'Archive'}</button>
  <button class="ghost" onclick="_tgl('pinnedBy')">${(c.pinnedBy||[]).includes(me.username)?'Unpin':'Pin chat'}</button>
@@ -665,7 +698,7 @@ function openProfile(){modal(`<h2>Profile</h2><div class="avatar" style="width:7
  <button class="danger" onclick="logout()">Logout</button></div>`)}
 async function saveProfile(){me.name=$('profName').value.trim()||me.username;me.about=$('profAbout').value.trim();
  const u=S.users.find(x=>x.username===me.username);if(u)Object.assign(u,me);await put('users',me);closeModal();enterApp()}
-async function logout(){if(mode==='firebase')await fb.auth.signOut();sessionStorage.removeItem('sahaab_me');location.reload()}
+async function logout(){if(mode==='firebase')await fb.auth.signOut();forgetMe();location.reload()}
 function openAdmin(){if(me.username!==ADMIN)return;const groups=S.convs.filter(c=>c.type==='group');
  modal(`<h2>🛡 Admin Panel — @xalume</h2>
  <div class="grid2"><div class="card" style="width:auto;padding:16px"><b>${S.users.length}</b><br><span class="muted">Users</span></div>
@@ -920,5 +953,7 @@ async function toggleSpeaker(){if(!call)return;call.speaker=!call.speaker;const 
  if(rv.setSinkId){try{await rv.setSinkId(call.speaker?'':'default')}catch(e){}}
  inCallCtrls()}
 
+
+restoreSession();
 </script>
 </body></html>
