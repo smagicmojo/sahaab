@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 23</p></div></section>
+<p class="authver">Sahaab &bull; Version 24</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -759,7 +759,7 @@ function modal(html){$('modalRoot').innerHTML=`<div class="modal" onclick="if(ev
 function closeModal(){$('modalRoot').innerHTML=''}
 let groupMembers=[];
 function openNewChat(){groupMembers=[];modal(`<h2>New chat</h2><label>Exact username</label>
-<div style="display:flex;gap:8px"><input id="findUser" placeholder="@username"><button onclick="findAndChat()">Chat</button></div>
+<div style="display:flex;gap:8px"><input id="findUser" placeholder="@username" autocapitalize="none" autocorrect="off" onkeydown="if(event.key==='Enter')findAndChat()"><button onclick="findAndChat()">Chat</button></div>
 <p class="muted">Type the full @username to find a person. Members are not listed.</p>
 <div id="findErr" class="err"></div>
 <hr style="border-color:#ffffff18"><h3>New group</h3><label>Group name</label><input id="groupName" placeholder="Qitzone Team">
@@ -769,7 +769,11 @@ function openNewChat(){groupMembers=[];modal(`<h2>New chat</h2><label>Exact user
 <button style="width:100%;margin-top:12px" onclick="createGroup()">Create group</button>
 <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`)}
 async function exactUser(u){if(!u||u.length<3)return null;let x=S.users.find(y=>y.username===u);if(x)return x;
- if(mode==='firebase'){const d=await fb.db.collection('users').doc(u).get();if(!d.exists)return null;x={username:u,...d.data()};S.users.push(x);return x}return null}
+ if(mode==='firebase'){const d=await fb.db.collection('users').doc(u).get({source:'server'}).catch(()=>fb.db.collection('users').doc(u).get());
+  if(d.exists){x={username:u,...d.data()};S.users.push(x);return x}
+  const q=await fb.db.collection('users').where('username','==',u).limit(1).get().catch(()=>null);
+  if(q&&!q.empty){const doc=q.docs[0];x={username:u,...doc.data()};S.users.push(x);return x}
+  return null}return null}
 async function addGroupMember(){const u=cleanUser($('groupMemberUser').value),err=$('groupErr');err.textContent='';
  if(u===me.username)return err.textContent='That is you.';
  if(groupMembers.includes(u))return err.textContent='@'+u+' already added.';
@@ -777,9 +781,12 @@ async function addGroupMember(){const u=cleanUser($('groupMemberUser').value),er
  groupMembers.push(u);$('groupMemberUser').value='';renderGroupMembers()}
 function renderGroupMembers(){$('groupMembers').innerHTML=groupMembers.map(u=>`<div class="item"><div class="avatar">${esc((user(u).name||u)[0])}</div><div class="grow"><div class="title">${esc(user(u).name||u)}</div><div class="sub">@${esc(u)}</div></div><button class="ghost small" onclick="removeGroupMember('${u}')">Remove</button></div>`).join('')}
 function removeGroupMember(u){groupMembers=groupMembers.filter(x=>x!==u);renderGroupMembers()}
-async function findAndChat(){const u=cleanUser($('findUser').value);if(u===me.username)return $('findErr').textContent='That is you.';
- if(!await exactUser(u))return $('findErr').textContent='No user @'+u+' found. Check the exact username.';
- startDM(u)}
+async function findAndChat(){const u=cleanUser($('findUser').value),err=$('findErr');err.textContent='';
+ if(u.length<3)return err.textContent='Type the full username (at least 3 letters).';
+ if(u===me.username)return err.textContent='That is you.';
+ err.textContent='Searching @'+u+'…';
+ try{if(!await exactUser(u))return err.textContent='No user @'+u+' found. Ask them to open Sahaab and register/login first, then check the exact username.';
+  await startDM(u)}catch(e){err.textContent='Could not start chat: '+(e.message||e)+'. Check internet and try again.'}}
 async function startDM(u){let c=S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
  if(!c){c={id:'dm_'+[me.username,u].sort().join('_'),type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
   S.convs.push(c);await put('convs',c)}closeModal();openConv(c.id)}
