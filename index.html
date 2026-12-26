@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 21</p></div></section>
+<p class="authver">Sahaab &bull; Version 22</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -280,7 +280,7 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9), now
 const ADMIN='xalume'; let mode='local', fb=null, authMode='login', me=null, activeId=null, filter='All', replyTo=null, editing=null, selectedMsg=null, recorder=null, recChunks=[], typingTimer=0, unsubs=[];
 let S={users:[],convs:[],messages:[],statuses:[],tasks:[]};let usersLoaded=false;
 const cfg=window.SAHAAB_FIREBASE_CONFIG||{}; const hasFb=!!(cfg.apiKey&&cfg.projectId);
-if(hasFb){try{firebase.initializeApp(cfg);fb={auth:firebase.auth(),db:firebase.firestore()};mode='firebase'}catch(e){console.error(e)}}
+if(hasFb){try{firebase.initializeApp(cfg);fb={auth:firebase.auth(),db:firebase.firestore()};mode='firebase';try{fb.db.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}}catch(e){console.error(e)}}
 if(mode!=='firebase'){$('authBanner').classList.remove('hidden');$('authBanner').textContent='Local Mode — testing on this device only.'}
 // v11 persistent login: stay logged in after app close / phone restart.
 // Firebase LOCAL persistence + restore session on reopen (no PIN again).
@@ -320,7 +320,7 @@ async function restoreSession(){
  fb.auth.onAuthStateChanged(async user=>{
   authResolved=true;
   if(!user){restoring=false;
-   if(optimistic){optimistic=false;me=null;forgetMe()}
+   if(optimistic){optimistic=false;me=null} // keep cache: transient auth loss must not wipe history view
    showAuth();return}
   const u=(user.email||'').split('@')[0];
   if(entered&&me&&me.username===u&&optimistic){
@@ -405,19 +405,41 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
   rememberMe();enterApp();
  }catch(e){err.textContent=e.message||String(e)}}
 async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
-function startFirebase(){if(!me||!me.username){console.error('startFirebase: no username');return}unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
- const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{if(s.empty&&s.metadata.fromCache&&S[key].length)return;
- if(key==='messages')s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},e=>console.error(key,e)));
- if(me.username===ADMIN){unsubs.push(db.collection('users').onSnapshot(s=>{if(s.empty&&s.metadata.fromCache&&S.users.length)return;S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=s.docs.length>0;renderAll()},e=>console.error('users',e)))}else S.users=[me];
- unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{if(s.empty&&s.metadata.fromCache&&S.convs.length)return;S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cacheChats()},e=>console.error('convs',e)));
- sub(db.collection('messages').where('members','array-contains',me.username),'messages');
+let _listenGen=0,_msgSnapReady=false,_lastListenRestart=0;
+function watch(makeQ,onData,label){
+ const gen=_listenGen;let un=null,timer=0,attempt=0,stopped=false;
+ const attach=()=>{if(stopped||gen!==_listenGen)return;
+  try{un=makeQ().onSnapshot(snap=>{attempt=0;onData(snap)},e=>{console.error(label,e);
+   if(stopped||gen!==_listenGen)return;attempt++;
+   timer=setTimeout(attach,Math.min(30000,2000*Math.pow(2,attempt-1)))})}catch(e){console.error(label,e);
+   timer=setTimeout(attach,5000)}};
+ attach();
+ return()=>{stopped=true;clearTimeout(timer);if(un)try{un()}catch(e){}}}
+function startFirebase(){if(!me||!me.username){console.error('startFirebase: no username');return}
+ _listenGen++;_msgSnapReady=false;_lastListenRestart=now();unsubs.forEach(f=>{try{f()}catch(e){}});unsubs=[];const db=fb.db;
+ try{db.enableNetwork().catch(()=>{})}catch(e){}
+ const sub=(makeQ,key)=>{let first=true;unsubs.push(watch(makeQ,s=>{if(s.empty&&S[key].length&&(s.metadata.fromCache||first)){first=false;return}first=false;
+  if(key==='messages'){if(_msgSnapReady)s.docChanges().forEach(ch=>{if(ch.type==='added')maybeLocalNotify({id:ch.doc.id,...ch.doc.data()})});_msgSnapReady=true}
+  S[key]=s.docs.map(d=>({id:d.id,...d.data()}));if(key==='messages'){markDelivered();cacheChats()}renderAll();if(key==='messages'||key==='statuses')scheduleMediaCleanup()},key))};
+ if(me.username===ADMIN){unsubs.push(watch(()=>db.collection('users'),s=>{if(s.empty&&s.metadata.fromCache&&S.users.length)return;S.users=s.docs.map(d=>({username:d.id,...d.data()}));usersLoaded=s.docs.length>0;renderAll()},'users'))}else S.users=[me];
+ let _firstConv=true;unsubs.push(watch(()=>db.collection('convs').where('members','array-contains',me.username),s=>{if(s.empty&&S.convs.length&&(s.metadata.fromCache||_firstConv)){_firstConv=false;return}_firstConv=false;S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll();cacheChats()},'convs'));
+ sub(()=>db.collection('messages').where('members','array-contains',me.username),'messages');
  listenIncomingCalls();
- unsubs.push(db.collection('users').doc(me.username).onSnapshot(async d=>{if(!d.exists)return;
+ unsubs.push(watch(()=>db.collection('users').doc(me.username),async d=>{if(!d.exists)return;
   const data=d.data();me.blocked=!!data.blocked;if(data.fcmToken)me.fcmToken=data.fcmToken;if(data.fcmTokens)me.fcmTokens=data.fcmTokens;
   if(data.blocked&&me.username!==ADMIN){cleanupCall();alert('This account is blocked by admin @xalume.');
-   try{await fb.auth.signOut()}catch(e){}forgetMe();location.reload()}},e=>console.error('me',e)));
- sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
-async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
+   try{await fb.auth.signOut()}catch(e){}forgetMe();location.reload()}},'me'));
+ sub(()=>db.collection('statuses'),'statuses');sub(()=>db.collection('tasks').where('members','array-contains',me.username),'tasks');}
+// v22: phones suspend listeners when minimized/locked; on return or when
+// network comes back, rebuild listeners so missed messages arrive at once.
+let _hiddenAt=0;
+document.addEventListener('visibilitychange',()=>{if(document.hidden){_hiddenAt=now();return}
+ if(mode==='firebase'&&me&&entered&&now()-_hiddenAt>20000&&now()-_lastListenRestart>15000){startFirebase();heartbeat();retryOutbox()}});
+window.addEventListener('online',()=>{if(mode==='firebase'&&me&&entered){try{fb.db.enableNetwork().catch(()=>{})}catch(e){}
+ if(now()-_lastListenRestart>10000)startFirebase();retryOutbox()}});
+async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;Object.keys(data).forEach(k=>{if(k[0]==='_')delete data[k]});await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
+async function putFields(coll,id,fields){if(mode==='firebase')await fb.db.collection(coll).doc(id).update(fields);else saveLocal()}
+async function withRetry(fn,tries=3){let err;for(let i=0;i<tries;i++){try{return await fn()}catch(e){err=e;await new Promise(r=>setTimeout(r,700*(i+1)))}}throw err}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
 function enterApp(){entered=true;filter='All';const _q=$('search');if(_q)_q.value='';hideSplash();try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
@@ -433,7 +455,7 @@ function convTitle(c){return c.type==='group'?c.name:c.members.filter(m=>m!==me.
 function convMsgs(id){const c=S.convs.find(x=>x.id===id);const cleared=c?.chatDeletedAt?.[me.username]||0;
  return S.messages.filter(m=>m.convId===id&&!(m.deletedFor||[]).includes(me.username)&&m.created>cleared&&(!m.scheduledAt||m.scheduledAt<=now()||m.sender===me.username)&&(!c?.disappearHours||now()-m.created<c.disappearHours*3600e3)).sort((a,b)=>a.created-b.created)}
 function isGhostConv(c){if(c.type!=='dm')return false;const other=c.members.find(m=>m!==me.username);
- return !other||(me.username===ADMIN&&usersLoaded&&!S.users.some(u=>u.username===other))}
+ return !other} // v22: never hide a real chat because peer profile is missing
 function chatHidden(c){const t=c.chatDeletedAt?.[me.username];if(!t)return false;
  return !S.messages.some(m=>m.convId===c.id&&m.created>t&&!(m.deletedFor||[]).includes(me.username))}
 function lastMsg(c){const ms=convMsgs(c.id).filter(m=>!m.scheduledAt||m.scheduledAt<=now());return ms[ms.length-1]}
@@ -500,7 +522,7 @@ async function markActiveRead(){if(mode!=='firebase'||!me||!activeId||document.h
  try{const b=fb.db.batch();todo.slice(0,400).forEach(m=>{m.readBy=[...(m.readBy||[]),me.username];m.deliveredTo=[...new Set([...(m.deliveredTo||[]),me.username])];
   b.update(fb.db.collection('messages').doc(m.id),{readBy:firebase.firestore.FieldValue.arrayUnion(me.username),deliveredTo:firebase.firestore.FieldValue.arrayUnion(me.username)})});
   await b.commit()}catch(e){console.warn('read',e)}finally{_readBusy=false}}
-function ticks(m){if(m.sender!==me.username)return'';const others=(m.members||S.convs.find(c=>c.id===m.convId)?.members||[]).filter(x=>x!==me.username);
+function ticks(m){if(m.sender!==me.username)return'';if(m._failed)return' <span title="Not sent - will retry when online" style="color:#ff8a80">⚠</span>';if(m._pending)return' <span title="Sending">🕐</span>';const others=(m.members||S.convs.find(c=>c.id===m.convId)?.members||[]).filter(x=>x!==me.username);
  if(!others.length)return' ✓';
  if(others.every(o=>(m.readBy||[]).includes(o)))return' <span style="color:#53bdeb" title="Read">✓✓</span>';
  if(others.every(o=>(m.deliveredTo||[]).includes(o)||(m.readBy||[]).includes(o)))return' <span title="Delivered">✓✓</span>';
@@ -536,13 +558,16 @@ async function addMsg(part){const c=activeConv();if(!c)return;
  const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],deliveredTo:[me.username],reactions:{},starredBy:[],
   replyTo:replyTo?{id:replyTo.id,text:preview(replyTo),sender:replyTo.sender}:null,scheduledAt:sched&&sched>now()?sched:null,...part};
  if(isMedia(m))m.mediaExpiresAt=(m.scheduledAt||m.created)+MEDIA_TTL;
- S.messages.push(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50);
- await put('messages',m);if(!m.scheduledAt)queuePush(m)}
+ m._pending=true;S.messages.push(m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50);
+ await deliverMsg(m)}
+async function deliverMsg(m){try{await withRetry(()=>put('messages',m));m._pending=false;m._failed=false;
+  if(!m.scheduledAt)queuePush(m)}catch(e){m._pending=false;m._failed=true;console.warn('send',e)}renderAll()}
+async function retryOutbox(){for(const m of S.messages.filter(x=>x._failed&&x.sender===me?.username))await deliverMsg(m)}
 async function sendText(){const t=$('composer').value.trim();if(!t)return;$('composer').value='';
- if(editing){const m=S.messages.find(x=>x.id===editing);m.text=t;m.edited=true;editing=null;await put('messages',m);renderAll();return}
+ if(editing){const m=S.messages.find(x=>x.id===editing);m.text=t;m.edited=true;editing=null;await putFields('messages',m.id,{text:t,edited:true});renderAll();return}
  await addMsg({type:'text',text:t})}
 $('composer').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendText()}});
-async function typingNow(){const c=activeConv();if(!c||now()-typingTimer<2000)return;typingTimer=now();c.typing={...(c.typing||{}),[me.username]:now()};await put('convs',c)}
+async function typingNow(){const c=activeConv();if(!c||now()-typingTimer<2000)return;typingTimer=now();c.typing={...(c.typing||{}),[me.username]:now()};try{await putFields('convs',c.id,{typing:c.typing})}catch(e){}}
 function startReply(id){replyTo=S.messages.find(m=>m.id===id);$('replyBar').classList.remove('hidden');$('replyText').textContent='Reply: '+preview(replyTo);$('composer').focus()}
 function clearReply(){replyTo=null;$('replyBar').classList.add('hidden')}
 function toggleSched(on){$('schedBar').classList.toggle('hidden',!on);if(!on)$('schedAt').value=''}
@@ -554,12 +579,12 @@ function toggleEmoji(){const p=$('emojiPanel');if(!$('emojiGrid').innerHTML)$('e
 function insertEmoji(e){const c=$('composer');c.value+=e;c.focus()}
 function sendLocation(){if(!navigator.geolocation)return alert('Location not available on this device.');navigator.geolocation.getCurrentPosition(async p=>{await addMsg({type:'text',text:'📍 My location: https://maps.google.com/?q='+p.coords.latitude+','+p.coords.longitude})},()=>alert('Location permission needed to send location.'))}
 async function reactMsg(id,e){const m=S.messages.find(x=>x.id===id);m.reactions=m.reactions||{};const a=m.reactions[e]||[];
- m.reactions[e]=a.includes(me.username)?a.filter(x=>x!==me.username):[...a,me.username];await put('messages',m);renderAll()}
+ m.reactions[e]=a.includes(me.username)?a.filter(x=>x!==me.username):[...a,me.username];await putFields('messages',m.id,{reactions:m.reactions});renderAll()}
 async function starMsg(id){const m=S.messages.find(x=>x.id===id);m.starredBy=m.starredBy||[];
- m.starredBy=m.starredBy.includes(me.username)?m.starredBy.filter(x=>x!==me.username):[...m.starredBy,me.username];await put('messages',m);renderAll()}
+ m.starredBy=m.starredBy.includes(me.username)?m.starredBy.filter(x=>x!==me.username):[...m.starredBy,me.username];await putFields('messages',m.id,{starredBy:m.starredBy});renderAll()}
 function editMsg(id){const m=S.messages.find(x=>x.id===id);editing=id;$('composer').value=m.text;$('composer').focus()}
 async function deleteMsgForMe(id){const m=S.messages.find(x=>x.id===id);if(!m)return;
- m.deletedFor=[...new Set([...(m.deletedFor||[]),me.username])];selectedMsg=null;await put('messages',m);renderAll()}
+ m.deletedFor=[...new Set([...(m.deletedFor||[]),me.username])];selectedMsg=null;await putFields('messages',m.id,{deletedFor:m.deletedFor});renderAll()}
 async function deleteMsg(id){const m=S.messages.find(x=>x.id===id);if(!m)return;
  if(m.sender!==me.username&&me.username!==ADMIN)return alert('Only the sender or admin can delete for everyone.');
  if(!confirm('Delete this message for everyone permanently? It will be removed from Sahaab data.'))return;
@@ -949,7 +974,15 @@ async function deleteTask(id){S.tasks=S.tasks.filter(x=>x.id!==id);await delDoc(
 
 
 // ---- P2P voice/video calling v8 (WebRTC + Firestore signaling) ----
-const ICE_SERVERS={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},{urls:'stun:stun2.l.google.com:19302'}]};
+// v22: STUN alone fails on symmetric NAT / some mobile networks (call rings
+// but never connects). Free Open Relay TURN as fallback; media stays
+// DTLS-encrypted end to end, relay only forwards packets.
+const ICE_SERVERS={iceCandidatePoolSize:10,bundlePolicy:'max-bundle',iceServers:[
+ {urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'},
+ {urls:'stun:stun2.l.google.com:19302'},{urls:'stun:stun.cloudflare.com:3478'},
+ {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},
+ {urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},
+ {urls:'turn:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}]};
 let call=null; // {id,peer,video,role,pc,stream,unsubs:[],timerInt,startedAt,timeoutInt,handled,logDone,convId}
 const handledCalls=new Set();let ringInt=0;
 function callRef(id){return fb.db.collection('calls').doc(id)}
@@ -1005,16 +1038,34 @@ function newPC(){const pc=new RTCPeerConnection(ICE_SERVERS);
  pc.ontrack=e=>{const rv=$('remoteVideo');if(rv.srcObject!==e.streams[0])rv.srcObject=e.streams[0];rv.play&&rv.play().catch(()=>{})};
  pc.onconnectionstatechange=()=>{if(!call||call.pc!==pc)return;
   if(pc.connectionState==='connected')callConnected();
-  if(['failed','disconnected','closed'].includes(pc.connectionState)&&call.connected)
-   $('callStatus').textContent=pc.connectionState==='failed'?'Connection failed':'Reconnecting…'};
+  if(pc.connectionState==='disconnected'){$('callStatus').textContent='Reconnecting…';scheduleIceRestart(pc)}
+  if(pc.connectionState==='failed'){$('callStatus').textContent='Reconnecting…';iceRestart(pc,true)}};
+ pc.oniceconnectionstatechange=()=>{if(!call||call.pc!==pc)return;
+  if(pc.iceConnectionState==='disconnected')scheduleIceRestart(pc);
+  if(pc.iceConnectionState==='failed')iceRestart(pc,true)};
  return pc}
-async function getMedia(video){return navigator.mediaDevices.getUserMedia({audio:true,
+function scheduleIceRestart(pc){if(!call||call._restartTimer)return;
+ call._restartTimer=setTimeout(()=>{if(call)call._restartTimer=0;
+  if(call&&call.pc===pc&&['disconnected','failed'].includes(pc.iceConnectionState))iceRestart(pc,true)},3000)}
+async function iceRestart(pc,force){if(!call||call.pc!==pc||call.role!=='caller')return; // caller drives restart
+ if((call._restarts=(call._restarts||0)+1)>3){$('callStatus').textContent='Connection failed. Please call again.';return}
+ try{pc.restartIce();const offer=await pc.createOffer({iceRestart:true});
+  await pc.setLocalDescription(offer);
+  await callRef(call.id).update({offer:{type:offer.type,sdp:offer.sdp},restartAt:now()})}catch(e){console.warn('ice restart',e)}}
+async function getMedia(video){try{return await navigator.mediaDevices.getUserMedia({audio:true,
  video:video?{facingMode:call&&call.facing||'user',width:{ideal:1280},height:{ideal:720}}:false})}
-function addIceListener(ref,pc,queue){return ref.onSnapshot(s=>{s.docChanges().forEach(ch=>{if(ch.type!=='added')return;
- const cand=new RTCIceCandidate(ch.doc.data());
- if(pc.remoteDescription)pc.addIceCandidate(cand).catch(()=>{});else queue.push(cand)})})}
+ catch(e){if(!video)throw e; // camera busy/denied: continue voice-only
+  const s=await navigator.mediaDevices.getUserMedia({audio:true});
+  if(call){call.video=false;call._voiceOnly=true}return s}}
+function addIceListener(ref,pc,queue){let un=null,timer=0,stopped=false,attempt=0;
+ const attach=()=>{if(stopped)return;un=ref.onSnapshot(s=>{attempt=0;s.docChanges().forEach(ch=>{if(ch.type!=='added')return;
+  const cand=new RTCIceCandidate(ch.doc.data());
+  if(pc.remoteDescription)pc.addIceCandidate(cand).catch(()=>{});else queue.push(cand)})},
+  e=>{console.warn('ice listen',e);if(!stopped&&++attempt<=5)timer=setTimeout(attach,2000*attempt)})};
+ attach();return()=>{stopped=true;clearTimeout(timer);if(un)try{un()}catch(e){}}}
+function sendCandidate(ref,cand){ref.add(cand).catch(()=>setTimeout(()=>ref.add(cand).catch(()=>{}),1500))}
 async function flushIce(pc,queue){while(queue.length){try{await pc.addIceCandidate(queue.shift())}catch(e){}}}
-function callConnected(){if(!call||call.connected)return;call.connected=true;ringStop();
+function callConnected(){if(!call||call.connected)return;call.connected=true;ringStop();applySpeaker();
  clearTimeout(call.timeoutInt);call.startedAt=Date.now();
  const tick=()=>{if(call)$('callStatus').textContent=fmtDur((Date.now()-call.startedAt)/1000)};
  tick();call.timerInt=setInterval(tick,1000);inCallCtrls()}
@@ -1030,61 +1081,71 @@ async function startCall(video){const c=activeConv();if(!c)return;
  const peer=c.members.find(m=>m!==me.username);if(!peer)return;
  if(me.blocked)return alert('This account is blocked by admin @xalume.');
  if(user(peer).blocked)return alert('@'+peer+' is blocked by admin. You cannot call them.');
- call={id:uid(),peer,video,role:'caller',convId:c.id,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
+ call={id:uid(),peer,video,role:'caller',convId:c.id,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:false};
  try{call.stream=await getMedia(video)}catch(e){call=null;
   return alert((video?'Camera + microphone':'Microphone')+' permission needed to call.')}
- showCall(peer,video,video?'Video calling…':'Calling…');inCallCtrls();
+ video=call.video;showCall(peer,video,video?'Video calling…':'Calling…');inCallCtrls();
  if(video)$('localVideo').srcObject=call.stream;
  const pc=call.pc=newPC();call.stream.getTracks().forEach(t=>pc.addTrack(t,call.stream));
  const ref=callRef(call.id);
- pc.onicecandidate=e=>{if(e.candidate)ref.collection('callerCandidates').add(e.candidate.toJSON()).catch(()=>{})};
+ pc.onicecandidate=e=>{if(e.candidate)sendCandidate(ref.collection('callerCandidates'),e.candidate.toJSON())};
  try{const offer=await pc.createOffer();await pc.setLocalDescription(offer);
   await ref.set({caller:me.username,callee:peer,members:[me.username,peer],type:video?'video':'audio',
    status:'ringing',offer:{type:offer.type,sdp:offer.sdp},created:now()});queuePushCall(peer,video,call.id,c.id);
  }catch(e){alert('Call failed: '+e.message);cleanupCall();return}
  call.timeoutInt=setTimeout(async()=>{if(call&&!call.connected){
   try{await ref.update({status:'missed',endedAt:now()})}catch(e){}
-  await logCall((video?'🎥 Video':'📞 Voice')+' call • No answer');cleanupCall()}},45000);
+  await logCall((video?'🎥 Video':'📞 Voice')+' call • No answer');cleanupCall()}},75000);
  call.unsubs.push(ref.onSnapshot(async d=>{if(!call||!d.exists)return;const data=d.data();
-  if(data.answer&&!pc.remoteDescription){try{await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
-   await flushIce(pc,call.queue);$('callStatus').textContent='Connecting…'}catch(e){}}
+  if(data.answer&&data.answer.sdp!==call._answerSdp){call._answerSdp=data.answer.sdp;
+   try{await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+   await flushIce(pc,call.queue);if(!call.connected)$('callStatus').textContent='Connecting…'}catch(e){console.warn('answer',e)}}
   if(data.status==='rejected'){ringStop();$('callStatus').textContent='Call declined';
    await logCall((video?'🎥 Video':'📞 Voice')+' call • Declined');setTimeout(cleanupCall,1200)}
   if(data.status==='ended'&&call.connected){await logCall((video?'🎥 Video':'📞 Voice')+' call • '+fmtDur((Date.now()-call.startedAt)/1000));cleanupCall()}}));
  call.unsubs.push(addIceListener(ref.collection('calleeCandidates'),pc,call.queue))}
 function listenIncomingCalls(){if(mode!=='firebase'||!me)return;
- unsubs.push(fb.db.collection('calls').where('callee','==',me.username).onSnapshot(s=>{
+ unsubs.push(watch(()=>fb.db.collection('calls').where('callee','==',me.username),s=>{
   s.docChanges().forEach(ch=>{if(ch.type!=='added'&&ch.type!=='modified')return;
    const d={id:ch.doc.id,...ch.doc.data()};
    if(d.status!=='ringing'||handledCalls.has(d.id))return;
-   if(now()-d.created>60000)return; // stale ring
+   if(now()-d.created>90000)return; // stale ring (push can take ~60s)
    handledCalls.add(d.id);
    if(user(d.caller).blocked){callRef(d.id).update({status:'rejected',reason:'blocked',endedAt:now()}).catch(()=>{});return}
    if(call){callRef(d.id).update({status:'rejected',reason:'busy',endedAt:now()}).catch(()=>{});return}
    const video=d.type==='video';
-   call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
+   call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:false};
    showCall(d.caller,video,'Sahaab '+(video?'video':'voice')+' call…');incomingCtrls();ringStart();if(document.hidden||!document.hasFocus())showLocalNotification('📞 Sahaab call',(user(d.caller).name||d.caller)+' is calling…',{tag:'call-'+d.id,requireInteraction:true,kind:'call',callId:d.id});
-   call.timeoutInt=setTimeout(()=>{if(call&&call.role==='callee'&&!call.connected)cleanupCall()},50000);
+   call.timeoutInt=setTimeout(()=>{if(call&&call.role==='callee'&&!call.connected)cleanupCall()},Math.max(10000,(d.created||now())+80000-now()));
    call.unsubs.push(callRef(d.id).onSnapshot(doc=>{if(!call||call.id!==d.id||!doc.exists)return;
     const st=doc.data().status;
     if((st==='missed'||st==='ended')&&!call.connected)cleanupCall();
     if(st==='ended'&&call.connected)cleanupCall()}));
-  })},e=>console.error('calls',e)))}
+  })},'calls'))}
 async function acceptCall(){if(!call||call.role!=='callee')return;ringStop();clearTimeout(call.timeoutInt);
- const video=call.video,ref=callRef(call.id);
- try{call.stream=await getMedia(video)}catch(e){
-  alert((video?'Camera + microphone':'Microphone')+' permission needed to answer.');
+ const ref=callRef(call.id);
+ try{call.stream=await getMedia(call.video)}catch(e){
+  alert((call.video?'Camera + microphone':'Microphone')+' permission needed to answer.');
   try{await ref.update({status:'rejected',endedAt:now()})}catch(x){}cleanupCall();return}
+ const video=call.video; // may have fallen back to voice-only
  showCall(call.peer,video,'Connecting…');inCallCtrls();
  if(video)$('localVideo').srcObject=call.stream;
  const pc=call.pc=newPC();call.stream.getTracks().forEach(t=>pc.addTrack(t,call.stream));
- pc.onicecandidate=e=>{if(e.candidate)ref.collection('calleeCandidates').add(e.candidate.toJSON()).catch(()=>{})};
+ pc.onicecandidate=e=>{if(e.candidate)sendCandidate(ref.collection('calleeCandidates'),e.candidate.toJSON())};
+ call.unsubs.push(addIceListener(ref.collection('callerCandidates'),pc,call.queue));
+ call._offerSdp=call.offer&&call.offer.sdp;
+ call.unsubs.push(watch(()=>ref,async doc=>{if(!call||call.role!=='callee'||!doc.exists)return;
+  const d=doc.data();
+  if(d.offer&&d.offer.sdp&&d.offer.sdp!==call._offerSdp){call._offerSdp=d.offer.sdp; // ICE restart offer
+   try{await pc.setRemoteDescription(new RTCSessionDescription(d.offer));
+    const ans=await pc.createAnswer();await pc.setLocalDescription(ans);
+    await ref.update({answer:{type:ans.type,sdp:ans.sdp},restartAnswerAt:now()})}catch(e){console.warn('restart answer',e)}}},'call-doc'));
  try{await pc.setRemoteDescription(new RTCSessionDescription(call.offer));
   const answer=await pc.createAnswer();await pc.setLocalDescription(answer);
-  await ref.update({answer:{type:answer.type,sdp:answer.sdp},status:'accepted',acceptedAt:now()});
+  await withRetry(()=>ref.update({answer:{type:answer.type,sdp:answer.sdp},status:'accepted',acceptedAt:now()}));
  }catch(e){alert('Call failed: '+e.message);cleanupCall();return}
- call.unsubs.push(addIceListener(ref.collection('callerCandidates'),pc,call.queue));
- await flushIce(pc,call.queue)}
+ await flushIce(pc,call.queue);
+ call.timeoutInt=setTimeout(()=>{if(call&&!call.connected){$('callStatus').textContent='Connection failed. Please call again.';setTimeout(cleanupCall,2500)}},30000)}
 async function rejectCall(){if(!call)return;ringStop();
  try{await callRef(call.id).update({status:'rejected',endedAt:now()})}catch(e){}cleanupCall()}
 async function endCall(notify){if(!call)return;const wasConnected=call.connected,video=call.video;
@@ -1092,8 +1153,8 @@ async function endCall(notify){if(!call)return;const wasConnected=call.connected
  if(notify){try{await callRef(call.id).update({status:wasConnected?'ended':'missed',endedAt:now()})}catch(e){}}
  if(call.role==='caller')await logCall((video?'🎥 Video':'📞 Voice')+' call'+(dur?' • '+dur:' • Cancelled'));
  cleanupCall()}
-function cleanupCall(){ringStop();try{if(window.SahaabNative&&window.SahaabNative.cancelNotification)window.SahaabNative.cancelNotification('call')}catch(e){}if(!call){$('callOverlay').classList.add('hidden');return}
- clearTimeout(call.timeoutInt);clearInterval(call.timerInt);
+function cleanupCall(){ringStop();try{if(window.SahaabNative&&window.SahaabNative.setSpeaker)window.SahaabNative.setSpeaker(false)}catch(e){}try{if(window.SahaabNative&&window.SahaabNative.cancelNotification)window.SahaabNative.cancelNotification('call')}catch(e){}if(!call){$('callOverlay').classList.add('hidden');return}
+ clearTimeout(call.timeoutInt);clearTimeout(call._restartTimer);clearInterval(call.timerInt);
  (call.unsubs||[]).forEach(f=>{try{f()}catch(e){}});
  if(call.stream)call.stream.getTracks().forEach(t=>t.stop());
  if(call.pc)try{call.pc.close()}catch(e){}
@@ -1111,9 +1172,10 @@ async function flipCam(){if(!call||!call.stream||!call.pc)return;
   call.stream.getVideoTracks().forEach(t=>{t.stop();call.stream.removeTrack(t)});
   call.stream.addTrack(nt);nt.enabled=!call.camOff;$('localVideo').srcObject=call.stream;
  }catch(e){alert('Cannot flip camera on this phone.')}}
-async function toggleSpeaker(){if(!call)return;call.speaker=!call.speaker;const rv=$('remoteVideo');
- if(rv.setSinkId){try{await rv.setSinkId(call.speaker?'':'default')}catch(e){}}
- inCallCtrls()}
+function applySpeaker(){if(!call)return;const rv=$('remoteVideo');
+ try{if(window.SahaabNative&&window.SahaabNative.setSpeaker)window.SahaabNative.setSpeaker(!!call.speaker)}catch(e){}
+ if(rv.setSinkId)rv.setSinkId(call.speaker?'':'default').catch(()=>{})}
+async function toggleSpeaker(){if(!call)return;call.speaker=!call.speaker;applySpeaker();inCallCtrls()}
 
 
 restoreSession();
@@ -1213,7 +1275,7 @@ async function showLocalNotification(title,body,opts={}){
  try{if(reg)await reg.showNotification(title,o);else new Notification(title,o)}catch(e){}}
 let appEnteredAt=Date.now();
 function maybeLocalNotify(m){
- if(!me||!m||m.sender===me.username||m.created<appEnteredAt-5000)return;
+ if(!me||!m||m.sender===me.username||now()-m.created>10*60e3)return;
  if(!document.hidden&&document.hasFocus())return; // foreground focused: chat UI shows it
  if(m.scheduledAt&&m.scheduledAt>now())return;
  showLocalNotification('💬 '+(user(m.sender).name||m.sender),preview(m),{tag:'msg-'+m.convId,convId:m.convId,kind:'message'})}
@@ -1221,14 +1283,14 @@ function maybeLocalNotify(m){
 async function queuePush(m){
  if(mode!=='firebase'||!me)return;
  const to=m.members.filter(x=>x!==me.username);if(!to.length)return;
- try{await fb.db.collection('pushQueue').add({kind:'message',to,from:me.username,
+ try{await withRetry(()=>fb.db.collection('pushQueue').doc('msg_'+m.id).set({kind:'message',to,from:me.username,
   title:'💬 '+(me.name||me.username),body:preview(m).slice(0,140),convId:m.convId,
-  created:now(),sent:false})}catch(e){console.warn('pushQueue',e)}}
+  created:now(),sent:false},{merge:true}))}catch(e){console.warn('pushQueue',e)}}
 async function queuePushCall(peer,video,callId,convId){
  if(mode!=='firebase'||!me)return;
- try{await fb.db.collection('pushQueue').add({kind:'call',to:[peer],from:me.username,
+ try{await withRetry(()=>fb.db.collection('pushQueue').doc('call_'+callId).set({kind:'call',to:[peer],from:me.username,
   title:video?'🎥 Sahaab video call':'📞 Sahaab call',
-  body:(me.name||me.username)+' is calling…',convId,callId,created:now(),sent:false})}catch(e){}}
+  body:(me.name||me.username)+' is calling…',convId,callId,created:now(),sent:false},{merge:true}))}catch(e){console.warn('pushQueueCall',e)}}
 
 </script>
 </body></html>
