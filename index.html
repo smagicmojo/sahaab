@@ -99,6 +99,31 @@ input,textarea,select{max-width:100%;font-size:16px}
  .sidehead,.chathead{gap:6px}
  .msg{max-width:92%}
 }
+
+/* Voice notes v6 WhatsApp-style */
+.voice{display:flex;align-items:center;gap:9px;min-width:230px;max-width:100%;padding:2px 0}
+.vplay{width:42px;height:42px;border-radius:50%;flex:0 0 auto;background:#00a884;color:#fff;font-size:17px;display:grid;place-items:center;padding:0}
+.msg.me .vplay{background:#25d366;color:#06351f}
+.vmain{flex:1;min-width:0}
+.vwave{display:flex;align-items:center;gap:2px;height:34px}
+.vwave i{flex:1;min-width:2px;background:#8696a0;border-radius:2px;display:block}
+.vwave i.on{background:#53bdeb}
+.msg.me .vwave i{background:#ffffff88}.msg.me .vwave i.on{background:#fff}
+.vdur{font-size:12px;color:#aebac1;min-width:34px;text-align:right}
+.msg.me .vdur{color:#d9fdd3}
+.recbar{display:flex;align-items:center;gap:9px;background:#111b21;border:1px solid #ffffff14;border-radius:18px;padding:9px 10px;margin-bottom:8px;width:100%}
+.recdot{width:13px;height:13px;border-radius:50%;background:#f44336;flex:0 0 auto;animation:recpulse 1s infinite}
+.recbar.paused .recdot{animation:none;background:#8696a0}
+@keyframes recpulse{50%{opacity:.25;transform:scale(.8)}}
+.rectimer{font-weight:800;min-width:42px}
+.recwave{flex:1;display:flex;align-items:center;gap:2px;height:34px;min-width:0}
+.recwave i{flex:1;min-width:2px;background:#00e5a0;border-radius:2px;height:6px;display:block;transition:height .08s}
+.recbtn{width:42px;height:42px;border-radius:50%;padding:0;flex:0 0 auto;font-size:17px;display:grid;place-items:center}
+.menurow{display:flex;gap:8px;justify-content:center;margin:6px 0 14px}
+.menurow button{font-size:24px;background:#202c33;width:52px;height:52px;border-radius:50%;padding:0}
+.menubtn{width:100%;text-align:left;background:transparent;color:#e9edef;padding:14px 10px;border-radius:12px;font-size:16px}
+.menubtn:hover{background:#202c33}
+@media(max-width:380px){.voice{min-width:205px}}
 </style></head><body>
 <section id="auth"><div class="card"><img class="logo" src="icon.svg" alt="Sahaab"><h1>Sahaab</h1>
 <p class="muted">Your small-team messenger.<br>Username + PIN. No phone number.</p>
@@ -109,7 +134,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v5</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="muted">Admin: @xalume • v6</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -140,6 +165,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <button class="plusopt" onclick="plusAction(()=>toggleSched(true))"><span class="ic" style="background:#475569">⏰</span>Schedule</button>
 <button class="plusopt" onclick="plusAction(openAI)"><span class="ic" style="background:#0f766e">✨</span>AI tools</button>
 </div></div>
+<div id="recBar" class="recbar hidden"><span class="recdot"></span><span class="rectimer" id="recTimer">0:00</span><div class="recwave" id="recWave"></div><button class="recbtn ghost" id="recPauseBtn" title="Pause" onclick="pauseRecord()">⏸</button><button class="recbtn danger" title="Cancel" onclick="cancelRecord()">🗑</button><button class="recbtn" title="Send voice note" onclick="sendRecord()">➤</button></div>
 <div class="comprow"><button class="round ghost" id="plusBtn" title="More options" onclick="togglePlus()">＋</button>
 <input type="file" id="fileIn" class="hidden" onchange="sendFile(this)">
 <textarea id="composer" rows="1" placeholder="Message" oninput="typingNow()"></textarea>
@@ -201,7 +227,7 @@ function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
  sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
 async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
-function enterApp(){$('auth').classList.add('hidden');$('app').classList.remove('hidden');
+function enterApp(){try{history.replaceState({sahaab:'home'},'')}catch(e){}$('auth').classList.add('hidden');$('app').classList.remove('hidden');
  $('mySub').textContent='@'+me.username+(me.username===ADMIN?' • Admin':'');$('myAvatar').textContent=(me.name||me.username)[0].toUpperCase();
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
@@ -233,10 +259,14 @@ function renderList(){if(!me)return;const q=$('search').value.toLowerCase();let 
    <div class="sub">${esc(preview(m))}</div></div><div style="text-align:right"><div class="sub">${m?fmtTime(m.created):''}</div>${u?`<span class="badge">${u}</span>`:''}</div></div>`}).join('')
   ||'<div class="empty">No chats yet<br><br><button onclick="openNewChat()">Start a chat</button></div>';}
  $('chatList').innerHTML=html}
-async function openConv(id){activeId=id;$('main').classList.add('showchat');const c=S.convs.find(x=>x.id===id);if(!c)return;
+let histChat=false;
+window.addEventListener('popstate',e=>{if($('modalRoot').innerHTML){closeModal();if(histChat)history.pushState({sahaab:'chat',id:activeId},'');return}
+ histChat=false;activeId=null;$('main').classList.remove('showchat');renderAll()});
+async function openConv(id){const wasChat=histChat&&activeId===id;activeId=id;
+ if(!wasChat){try{history.pushState({sahaab:'chat',id},'');histChat=true}catch(e){}}$('main').classList.add('showchat');const c=S.convs.find(x=>x.id===id);if(!c)return;
  for(const m of convMsgs(id)){if(m.sender!==me.username&&!(m.readBy||[]).includes(me.username)){m.readBy=[...(m.readBy||[]),me.username];await put('messages',m)}}
  renderAll();setTimeout(()=>{$('msgs').scrollTop=1e9},50)}
-function backList(){$('main').classList.remove('showchat')}
+function backList(){if(histChat){history.back();return}$('main').classList.remove('showchat')}
 function renderChat(){const c=S.convs.find(x=>x.id===activeId);$('noChat').classList.toggle('hidden',!!c);$('chatView').classList.toggle('hidden',!c);if(!c)return;
  $('chatTitle').textContent=convTitle(c);$('chatAvatar').textContent=(convTitle(c)[0]||'?');
  const typing=Object.entries(c.typing||{}).filter(([u,t])=>u!==me.username&&now()-t<5000).map(([u])=>'@'+u);
@@ -248,19 +278,19 @@ function ticks(m){if(m.sender!==me.username)return'';const others=(S.convs.find(
 function msgHtml(c,m){const mine=m.sender===me.username;let body='';
  if(m.deleted)body='<i>🚫 This message was deleted</i>';
  else if(m.type==='image')body=`<img src="${m.data}">${m.text?esc(m.text):''}`;
- else if(m.type==='audio')body=`<audio controls src="${m.data}"></audio>`;
+ else if(m.type==='audio')body=voiceHtml(m);
  else if(m.type==='file')body=`<a href="${m.data}" download="${esc(m.fileName)}" style="color:#7dd3fc">📄 ${esc(m.fileName)}</a>`;
  else if(m.type==='poll'){const tot=m.poll.options.reduce((a,o)=>a+o.votes.length,0)||1;
   body=`<b>📊 ${esc(m.text)}</b>`+m.poll.options.map((o,i)=>`<div style="margin-top:8px"><button class="ghost small" style="width:100%;text-align:left" onclick="vote('${m.id}',${i})">${o.votes.includes(me.username)?'✓ ':''}${esc(o.text)} • ${o.votes.length}</button><div class="pollbar"><i style="width:${o.votes.length/tot*100}%"></i></div></div>`).join('')}
  else body=esc(m.text).replace(/\n/g,'<br>');
  const reacts=Object.entries(m.reactions||{}).filter(([,v])=>v.length).map(([e,v])=>`<span class="react">${e} ${v.length}</span>`).join(' ');
- return`<div class="msg ${mine?'me':''} ${selectedMsg===m.id?'sel':''}" onclick="selectedMsg=selectedMsg==='${m.id}'?null:'${m.id}';renderChat()">
+ return`<div class="msg ${mine?'me':''} ${selectedMsg===m.id?'sel':''}" onclick="selectedMsg=selectedMsg==='${m.id}'?null:'${m.id}';renderChat()" oncontextmenu="msgMenu(event,'${m.id}')" ontouchstart="lpStart(event,'${m.id}')" ontouchend="lpEnd()" ontouchmove="lpEnd()">
  ${c.type==='group'&&!mine?`<div class="sub" style="color:#00e5a0">@${esc(m.sender)}</div>`:''}
  ${m.replyTo?`<div class="quote">${esc(m.replyTo.text||'Message')}</div>`:''}${m.forwarded?'<div class="sub">↪ Forwarded</div>':''}
  <div>${body}</div>${reacts}
  <div class="actions" onclick="event.stopPropagation()">
  ${['❤️','👍','😂','😮','🙏'].map(e=>`<button onclick="reactMsg('${m.id}','${e}')">${e}</button>`).join('')}
- <button onclick="startReply('${m.id}')">Reply</button><button onclick="forwardMsg('${m.id}')">Forward</button>
+ <button onclick="startReply('${m.id}')">↩ Reply</button><button onclick="forwardMsg('${m.id}')">↪ Forward</button><button onclick="copyMsg('${m.id}')">Copy</button>
  <button onclick="starMsg('${m.id}')">${(m.starredBy||[]).includes(me.username)?'Unstar':'Star'}</button>
  <button onclick="translateMsg('${m.id}')">Translate</button>
  ${mine&&m.type==='text'?`<button onclick="editMsg('${m.id}')">Edit</button>`:''}
@@ -293,10 +323,35 @@ async function starMsg(id){const m=S.messages.find(x=>x.id===id);m.starredBy=m.s
 function editMsg(id){const m=S.messages.find(x=>x.id===id);editing=id;$('composer').value=m.text;$('composer').focus()}
 async function deleteMsg(id){if(!confirm('Delete this message for everyone?'))return;const m=S.messages.find(x=>x.id===id);
  m.deleted=true;m.text='';m.data='';await put('messages',m);renderAll()}
-async function forwardMsg(id){const src=S.messages.find(m=>m.id===id);const cs=S.convs.filter(c=>c.members.includes(me.username));
- const pick=prompt('Forward to:\n'+cs.map((c,i)=>(i+1)+'. '+convTitle(c)).join('\n'));const c=cs[Number(pick)-1];if(!c)return;
- const m={...src,id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],forwarded:true,replyTo:null,scheduledAt:null};
- S.messages.push(m);await put('messages',m);alert('Forwarded to '+convTitle(c))}
+function copyMsg(id){const m=S.messages.find(x=>x.id===id);const t=m.type==='text'?m.text:preview(m);
+ if(navigator.clipboard)navigator.clipboard.writeText(t).then(()=>alert('Copied'));else prompt('Copy:',t)}
+let lpTimer=0,lpFired=false;
+function lpStart(e,id){lpFired=false;clearTimeout(lpTimer);lpTimer=setTimeout(()=>{lpFired=true;if(navigator.vibrate)navigator.vibrate(30);msgMenu(e,id)},550)}
+function lpEnd(){clearTimeout(lpTimer)}
+function msgMenu(e,id){if(e&&e.preventDefault)e.preventDefault();const m=S.messages.find(x=>x.id===id);if(!m)return;selectedMsg=id;const mine=m.sender===me.username;
+ modal(`<div class="menurow">${['❤️','👍','😂','😮','🙏','🔥'].map(x=>`<button onclick="reactMsg('${id}','${x}');closeModal()">${x}</button>`).join('')}</div>
+ <button class="menubtn" onclick="closeModal();startReply('${id}')">↩&ensp;Reply</button>
+ <button class="menubtn" onclick="forwardMsg('${id}')">↪&ensp;Forward</button>
+ <button class="menubtn" onclick="copyMsg('${id}');closeModal()">⧉&ensp;Copy</button>
+ <button class="menubtn" onclick="starMsg('${id}');closeModal()">★&ensp;${(m.starredBy||[]).includes(me.username)?'Unstar':'Star'}</button>
+ <button class="menubtn" onclick="closeModal();translateMsg('${id}')">🌐&ensp;Translate</button>
+ ${mine&&m.type==='text'?`<button class="menubtn" onclick="closeModal();editMsg('${id}')">✎&ensp;Edit</button>`:''}
+ ${mine||me.username===ADMIN?`<button class="menubtn" style="color:#ff8a80" onclick="closeModal();deleteMsg('${id}')">🗑&ensp;Delete</button>`:''}
+ <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`)}
+function forwardMsg(id){const cs=S.convs.filter(c=>c.members.includes(me.username));
+ modal(`<h2>↪ Forward to</h2>${cs.map(c=>`<div class="item"><div class="avatar">${esc(convTitle(c)[0]||'?')}</div>
+ <div class="grow"><div class="title">${esc(convTitle(c))}</div><div class="sub">${c.type==='group'?c.members.length+' members':'@'+esc(c.members.find(m=>m!==me.username)||'')}</div></div>
+ <button class="small" onclick="doForward('${id}','${c.id}')">Send</button></div>`).join('')||'<p class="muted">No chats yet.</p>'}
+ <h3>Or a team member</h3>${S.users.filter(u=>u.username!==me.username&&!cs.some(c=>c.type==='dm'&&c.members.includes(u.username))).map(u=>`<div class="item"><div class="avatar">${esc((u.name||u.username)[0])}</div>
+ <div class="grow"><div class="title">${esc(u.name||u.username)}</div><div class="sub">@${esc(u.username)}</div></div>
+ <button class="small" onclick="doForwardUser('${id}','${u.username}')">Send</button></div>`).join('')||'<p class="muted">—</p>'}
+ <button class="ghost" style="width:100%;margin-top:10px" onclick="closeModal()">Cancel</button>`)}
+async function doForward(id,convId){const src=S.messages.find(m=>m.id===id);const c=S.convs.find(x=>x.id===convId);if(!src||!c)return;
+ const m={...src,id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],forwarded:true,replyTo:null,scheduledAt:null,reactions:{},starredBy:[]};
+ S.messages.push(m);await put('messages',m);closeModal();selectedMsg=null;renderAll();alert('↪ Forwarded to '+convTitle(c))}
+async function doForwardUser(id,u){let c=S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
+ if(!c){c={id:'dm_'+[me.username,u].sort().join('_'),type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
+  S.convs.push(c);await put('convs',c)}await doForward(id,c.id)}
 async function vote(id,i){const m=S.messages.find(x=>x.id===id);m.poll.options.forEach((o,j)=>{o.votes=o.votes.filter(v=>v!==me.username);if(i===j)o.votes.push(me.username)});
  await put('messages',m);renderAll()}
 function readFile(file){return new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(file)})}
@@ -306,12 +361,65 @@ async function sendFile(inp){const f=inp.files[0];inp.value='';if(!f)return;if(f
  await addMsg({type:f.type.startsWith('image/')?'image':'file',text:'',data,fileName:f.name})}
 function shrinkImage(src){return new Promise(r=>{const img=new Image();img.onload=()=>{const s=Math.min(1,1280/img.width);const cv=document.createElement('canvas');
  cv.width=img.width*s;cv.height=img.height*s;cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);r(cv.toDataURL('image/jpeg',.82))};img.src=src})}
-async function toggleRecord(){if(recorder&&recorder.state==='recording'){recorder.stop();$('micBtn').textContent='🎤';return}
- try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});recChunks=[];recorder=new MediaRecorder(stream);
- recorder.ondataavailable=e=>recChunks.push(e.data);recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());
-  const blob=new Blob(recChunks,{type:recorder.mimeType});if(blob.size>850000)return alert('Voice note too long (max ~850KB).');
-  await addMsg({type:'audio',text:'',data:await readFile(blob)})};
- recorder.start();$('micBtn').textContent='⏹'}catch(e){alert('Microphone permission needed for voice notes.')}}
+function fmtDur(sec){sec=Math.max(0,Math.round(sec||0));return Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')}
+function voiceBars(id){let h=0;for(const ch of String(id))h=(h*31+ch.charCodeAt(0))>>>0;let out='';
+ for(let i=0;i<28;i++){h=(h*1103515245+12345)>>>0;out+=`<i style="height:${6+(h%24)}px"></i>`}return out}
+function voiceHtml(m){return`<div class="voice" onclick="event.stopPropagation()">
+ <button class="vplay" id="vp-${m.id}" title="Play voice note" onclick="toggleVoice('${m.id}')">▶</button>
+ <div class="vmain"><div class="vwave" id="vw-${m.id}">${voiceBars(m.id)}</div></div>
+ <span class="vdur" id="vd-${m.id}">${m.duration?fmtDur(m.duration):'0:00'}</span>
+ <audio id="va-${m.id}" src="${m.data}" preload="metadata" style="display:none"
+  onloadedmetadata="voiceMeta('${m.id}')" ondurationchange="voiceMeta('${m.id}')"
+  ontimeupdate="voiceProg('${m.id}')" onended="voiceEnd('${m.id}')"></audio></div>`}
+function voiceMeta(id){const a=$('va-'+id),d=$('vd-'+id);if(!a||!d)return;
+ if(isFinite(a.duration)&&a.duration>0&&a.currentTime===0)d.textContent=fmtDur(a.duration)}
+function voiceProg(id){const a=$('va-'+id),w=$('vw-'+id),d=$('vd-'+id);if(!a)return;
+ const dur=isFinite(a.duration)&&a.duration>0?a.duration:0;
+ if(d)d.textContent=fmtDur(a.currentTime)+(dur?' / '+fmtDur(dur):'');
+ if(w&&dur){const n=Math.round(a.currentTime/dur*w.children.length);
+  [...w.children].forEach((b,i)=>b.classList.toggle('on',i<n))}}
+function voiceEnd(id){const b=$('vp-'+id),w=$('vw-'+id),a=$('va-'+id);
+ if(b)b.textContent='▶';if(w)[...w.children].forEach(x=>x.classList.remove('on'));
+ const m=S.messages.find(x=>x.id===id),d=$('vd-'+id);
+ if(d)d.textContent=m&&m.duration?fmtDur(m.duration):(a&&isFinite(a.duration)?fmtDur(a.duration):'0:00')}
+function toggleVoice(id){const a=$('va-'+id),b=$('vp-'+id);if(!a)return;
+ document.querySelectorAll('audio[id^="va-"]').forEach(x=>{if(x!==a&&!x.paused){x.pause();const ob=$('vp-'+x.id.slice(3));if(ob)ob.textContent='▶'}});
+ if(a.paused){a.play().catch(()=>alert('Cannot play this voice note.'));b.textContent='⏸'}
+ else{a.pause();b.textContent='▶'}}
+let recStream=null,recTimerInt=0,recStartAt=0,recElapsed=0,recSend=false,recAnalyser=null,recRaf=0;
+function recSecs(){return recElapsed+(recorder&&recorder.state==='recording'?(Date.now()-recStartAt)/1000:0)}
+function recTick(){$('recTimer').textContent=fmtDur(recSecs())}
+function recWaveAnim(){const w=$('recWave');if(!w||!recorder)return;
+ if(recAnalyser&&recorder.state==='recording'){const data=new Uint8Array(recAnalyser.frequencyBinCount);recAnalyser.getByteFrequencyData(data);
+  [...w.children].forEach((b,i)=>{const v=data[Math.floor(i/w.children.length*data.length*0.7)]||0;b.style.height=(5+v/255*29)+'px'})}
+ recRaf=requestAnimationFrame(recWaveAnim)}
+function recUI(on){$('recBar').classList.toggle('hidden',!on);$('micBtn').textContent=on?'⏹':'🎤';
+ if(on){$('recWave').innerHTML=Array.from({length:26},()=>'<i></i>').join('');$('recBar').classList.remove('paused');$('recPauseBtn').textContent='⏸';recTick()}}
+async function toggleRecord(){if(recorder&&(recorder.state==='recording'||recorder.state==='paused')){sendRecord();return}
+ try{recStream=await navigator.mediaDevices.getUserMedia({audio:true});recChunks=[];recElapsed=0;recSend=false;
+  recorder=new MediaRecorder(recStream);
+  try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const src=ctx.createMediaStreamSource(recStream);
+   recAnalyser=ctx.createAnalyser();recAnalyser.fftSize=256;src.connect(recAnalyser)}catch(e){recAnalyser=null}
+  recorder.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};
+  recorder.onstop=async()=>{cancelAnimationFrame(recRaf);clearInterval(recTimerInt);
+   if(recStream)recStream.getTracks().forEach(t=>t.stop());recStream=null;recAnalyser=null;
+   const dur=Math.round(recSecs());const shouldSend=recSend;recorder=null;recUI(false);
+   if(!shouldSend)return;
+   const blob=new Blob(recChunks,{type:(recChunks[0]&&recChunks[0].type)||'audio/webm'});
+   if(blob.size>850000)return alert('Voice note too long (max ~850KB). Record a shorter one.');
+   if(!blob.size)return alert('No voice recorded. Try again.');
+   await addMsg({type:'audio',text:'',data:await readFile(blob),duration:dur})};
+  recorder.start(250);recStartAt=Date.now();recUI(true);
+  recTimerInt=setInterval(recTick,250);recWaveAnim();
+ }catch(e){alert('Microphone permission needed for voice notes.')}}
+function pauseRecord(){if(!recorder)return;
+ if(recorder.state==='recording'){try{recorder.pause()}catch(e){return alert('Pause not supported on this phone.')}
+  recElapsed+=(Date.now()-recStartAt)/1000;$('recBar').classList.add('paused');$('recPauseBtn').textContent='▶';recTick()}
+ else if(recorder.state==='paused'){try{recorder.resume()}catch(e){return}
+  recStartAt=Date.now();$('recBar').classList.remove('paused');$('recPauseBtn').textContent='⏸'}}
+function recFinish(){if(recorder&&recorder.state==='recording'){recElapsed+=(Date.now()-recStartAt)/1000;recStartAt=Date.now()}}
+function cancelRecord(){if(!recorder)return;recFinish();recSend=false;try{recorder.stop()}catch(e){recUI(false);recorder=null}}
+function sendRecord(){if(!recorder)return;recFinish();recSend=true;try{recorder.stop()}catch(e){}}
 function modal(html){$('modalRoot').innerHTML=`<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">${html}</div></div>`}
 function closeModal(){$('modalRoot').innerHTML=''}
 function openNewChat(){modal(`<h2>New chat</h2><label>Search username</label>
