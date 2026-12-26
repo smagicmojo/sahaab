@@ -2,14 +2,33 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function myName() { return request.auth.token.email.split('@')[0]; }
+    function myName() {
+      return ('email' in request.auth.token && request.auth.token.email is string)
+        ? request.auth.token.email.split('@')[0]
+        : '';
+    }
     function isAdmin() { return signedIn() && myName() == 'xalume'; }
     function isMember(data) { return signedIn() && (isAdmin() || myName() in data.members); }
 
     match /users/{username} {
-      allow read: if signedIn();
-      allow create: if signedIn() && myName() == username;
-      allow update, delete: if signedIn() && (myName() == username || isAdmin());
+      // Signed-in members can see the team directory / check a username.
+      allow get, list: if signedIn();
+      // Registration: the new Auth user may create only their own profile.
+      // uid check avoids depending on the email claim being present in the
+      // token immediately after createUserWithEmailAndPassword.
+      allow create: if signedIn()
+        && request.resource.data.username == username
+        && request.resource.data.uid == request.auth.uid;
+      // Profile edits / heartbeat: owner (by uid, or legacy email match) or admin.
+      allow update: if signedIn()
+        && request.resource.data.username == username
+        && (resource.data.uid == request.auth.uid
+            || myName() == username
+            || isAdmin());
+      allow delete: if signedIn()
+        && (resource.data.uid == request.auth.uid
+            || myName() == username
+            || isAdmin());
     }
     match /convs/{id} {
       allow read: if isMember(resource.data);

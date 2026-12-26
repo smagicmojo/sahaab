@@ -106,11 +106,20 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
  if(!/^\d{6}$/.test(pin))return err.textContent='PIN must be 6 digits.';
  try{
   if(mode==='firebase'){const email=u+'@sahaab.local',pass=pin+'#Sahaab!';
-   if(authMode==='reg'){try{await fb.auth.createUserWithEmailAndPassword(email,pass)}catch(e){if(e.code==='auth/email-already-in-use')throw new Error('Username @'+u+' is already used');throw e}
-    const user={username:u,name,about:'Hey, I am on Sahaab',lastSeen:now(),joined:now()};await fb.db.collection('users').doc(u).set(user);me=user;}
-   else{try{await fb.auth.signInWithEmailAndPassword(email,pass)}catch(e){throw new Error('Wrong username or PIN')}
-    const d=await fb.db.collection('users').doc(u).get();me=d.exists?d.data():{username:u,name:u,about:'',lastSeen:now(),joined:now()};
-    if(!d.exists)await fb.db.collection('users').doc(u).set(me);}
+   if(authMode==='reg'){let cred;
+    try{cred=await fb.auth.createUserWithEmailAndPassword(email,pass)}
+    catch(e){if(e.code!=='auth/email-already-in-use')throw e;
+     // Recover a half-finished registration (login created, profile write
+     // failed): same PIN signs back in and finishes creating the profile.
+     try{cred=await fb.auth.signInWithEmailAndPassword(email,pass)}
+     catch(e2){throw new Error('Username @'+u+' is already used')}}
+    const uid=cred.user.uid,ref=fb.db.collection('users').doc(u),d=await ref.get();
+    if(d.exists&&d.data().uid&&d.data().uid!==uid)throw new Error('Username @'+u+' is already used');
+    const user={username:u,uid,name:d.exists?(d.data().name||name):name,about:d.exists?(d.data().about||'Hey, I am on Sahaab'):'Hey, I am on Sahaab',lastSeen:now(),joined:d.exists?(d.data().joined||now()):now()};
+    await ref.set(user,{merge:true});me=user;}
+   else{let cred;try{cred=await fb.auth.signInWithEmailAndPassword(email,pass)}catch(e){throw new Error('Wrong username or PIN')}
+    const d=await fb.db.collection('users').doc(u).get();me=d.exists?{uid:cred.user.uid,...d.data()}:{username:u,uid:cred.user.uid,name:u,about:'',lastSeen:now(),joined:now()};
+    if(!d.exists||!d.data().uid)await fb.db.collection('users').doc(u).set(me,{merge:true});}
    startFirebase();
   }else{
    const pinHash=await hash(u+':'+pin);
