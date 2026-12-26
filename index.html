@@ -226,18 +226,19 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
      try{cred=await fb.auth.signInWithEmailAndPassword(email,pass)}
      catch(e2){throw new Error('Username @'+u+' is already used')}}
     const uid=cred.user.uid,ref=fb.db.collection('users').doc(u);let d;try{d=await ref.get()}catch(e){throw new Error('Profile check denied: '+e.message)}
+    if(d.exists&&d.data().blocked){await fb.auth.signOut();throw new Error('This account is blocked by admin @xalume.')}
     if(d.exists&&d.data().uid&&d.data().uid!==uid)throw new Error('Username @'+u+' is already used');
     const user={username:u,uid,name:d.exists?(d.data().name||name):name,about:d.exists?(d.data().about||'Hey, I am on Sahaab'):'Hey, I am on Sahaab',lastSeen:now(),joined:d.exists?(d.data().joined||now()):now()};
     try{await ref.set(user,{merge:true})}catch(e){throw new Error('Profile create denied: '+e.message)}me=user;}
    else{let cred;try{cred=await fb.auth.signInWithEmailAndPassword(email,pass)}catch(e){throw new Error('Wrong username or PIN')}
-    const d=await fb.db.collection('users').doc(u).get();me=d.exists?{uid:cred.user.uid,...d.data()}:{username:u,uid:cred.user.uid,name:u,about:'',lastSeen:now(),joined:now()};
+    const d=await fb.db.collection('users').doc(u).get();if(d.exists&&d.data().blocked){await fb.auth.signOut();throw new Error('This account is blocked by admin @xalume.')}me=d.exists?{uid:cred.user.uid,...d.data()}:{username:u,uid:cred.user.uid,name:u,about:'',lastSeen:now(),joined:now()};
     if(!d.exists||!d.data().uid)await fb.db.collection('users').doc(u).set(me,{merge:true});}
    startFirebase();
   }else{
    const pinHash=await hash(u+':'+pin);
    if(authMode==='reg'){if(S.users.some(x=>x.username===u))throw new Error('Username @'+u+' is already used');
     me={username:u,name,about:'Hey, I am on Sahaab',pinHash,lastSeen:now(),joined:now()};S.users.push(me);saveLocal();}
-   else{me=S.users.find(x=>x.username===u&&x.pinHash===pinHash);if(!me)throw new Error('Wrong username or PIN');}
+   else{me=S.users.find(x=>x.username===u&&x.pinHash===pinHash);if(!me)throw new Error('Wrong username or PIN');if(me.blocked)throw new Error('This account is blocked by admin @xalume.')}
   }
   sessionStorage.setItem('sahaab_me',me.username);enterApp();
  }catch(e){err.textContent=e.message||String(e)}}
@@ -248,6 +249,10 @@ function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
  unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
  listenIncomingCalls();
+ unsubs.push(db.collection('users').doc(me.username).onSnapshot(async d=>{if(!d.exists)return;
+  const data=d.data();me.blocked=!!data.blocked;
+  if(data.blocked&&me.username!==ADMIN){cleanupCall();alert('This account is blocked by admin @xalume.');
+   try{await fb.auth.signOut()}catch(e){}sessionStorage.removeItem('sahaab_me');location.reload()}},e=>console.error('me',e)));
  sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
 async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
 async function delDoc(coll,id){if(mode==='firebase')await fb.db.collection(coll).doc(id).delete();else saveLocal()}
@@ -256,7 +261,7 @@ function enterApp(){try{history.replaceState({sahaab:'home'},'')}catch(e){}$('au
  $('adminNav').classList.toggle('hidden',me.username!==ADMIN);
  if(mode==='local'){$('modeBanner').classList.remove('hidden');$('modeBanner').textContent='Local Mode: chats stay on this device. Connect Firebase for real team sync (see README).'}
  heartbeat();setInterval(heartbeat,30000);setInterval(()=>{renderAll()},60000);renderAll()}
-async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();await put('users',me)}
+async function heartbeat(){if(!me)return;me.lastSeen=now();const u=S.users.find(x=>x.username===me.username);if(u)u.lastSeen=now();const{blocked,blockedAt,blockedBy,...safe}=me;await put('users',safe)}
 function user(u){return S.users.find(x=>x.username===u)||{username:u,name:u,lastSeen:0}}
 function isOnline(u){return now()-(user(u).lastSeen||0)<90000}
 function convTitle(c){return c.type==='group'?c.name:c.members.filter(m=>m!==me.username).map(m=>user(m).name||m).join(', ')}
@@ -322,7 +327,10 @@ function msgHtml(c,m){const mine=m.sender===me.username;let body='';
  ${mine||me.username===ADMIN?`<button onclick="deleteMsg('${m.id}')">Delete</button>`:''}</div>
  <div class="meta">${m.scheduledAt&&m.scheduledAt>now()?'⏰ '+fmtTime(m.scheduledAt):fmtTime(m.created)}${m.edited?' • edited':''}${ticks(m)}</div></div>`}
 function activeConv(){return S.convs.find(c=>c.id===activeId)}
-async function addMsg(part){const c=activeConv();if(!c)return;const sched=$('schedAt').value?new Date($('schedAt').value).getTime():null;
+async function addMsg(part){const c=activeConv();if(!c)return;
+ if(me.blocked)return alert('This account is blocked by admin @xalume.');
+ if(c.type==='dm'){const peer=c.members.find(m=>m!==me.username);
+  if(peer&&user(peer).blocked)return alert('@'+peer+' is blocked by admin. You cannot message them.')}const sched=$('schedAt').value?new Date($('schedAt').value).getTime():null;
  const m={id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],reactions:{},starredBy:[],
   replyTo:replyTo?{id:replyTo.id,text:preview(replyTo),sender:replyTo.sender}:null,scheduledAt:sched&&sched>now()?sched:null,...part};
  S.messages.push(m);await put('messages',m);clearReply();toggleSched(false);renderAll();setTimeout(()=>$('msgs').scrollTop=1e9,50)}
@@ -555,11 +563,18 @@ function openAdminList(){const q=($('adminSearch')?.value||'').toLowerCase();
  $('adminUsers').innerHTML=S.users.filter(u=>!q||u.username.includes(q)||(u.name||'').toLowerCase().includes(q)).map(u=>`<div class="item">
  <div class="avatar">${esc((u.name||u.username)[0])}${isOnline(u.username)?'<span class="dot"></span>':''}</div>
  <div class="grow"><div class="title">${esc(u.name||u.username)}</div><div class="sub">@${esc(u.username)} • joined ${u.joined?fmtTime(u.joined):'—'} • ${isOnline(u.username)?'online':'last seen '+(u.lastSeen?fmtTime(u.lastSeen):'—')}</div></div>
- ${u.username!==ADMIN?`<button class="ghost small" onclick="adminResetPin('${u.username}')">Reset PIN</button>
+ ${u.blocked?'<span class="badge" style="background:#e53935;color:#fff">BLOCKED</span>':''}
+ ${u.username!==ADMIN?`<button class="${u.blocked?'':'danger'} small" onclick="adminBlockUser('${u.username}',${u.blocked?'false':'true'})">${u.blocked?'Unblock':'Block'}</button>
+ <button class="ghost small" onclick="adminResetPin('${u.username}')">Reset PIN</button>
  <button class="danger small" onclick="adminRemoveUser('${u.username}')">Remove</button>`:'<span class="badge">ADMIN</span>'}</div>`).join('')}
 async function adminResetPin(u){if(mode==='firebase')return alert('Firebase mode: delete this user in Firebase Console → Authentication, then ask them to register again with a new PIN. A web app cannot safely change another user password.');
  const pin=prompt('New 6-digit PIN for @'+u);if(!/^\d{6}$/.test(pin||''))return alert('PIN must be 6 digits');
  const user=S.users.find(x=>x.username===u);user.pinHash=await hash(u+':'+pin);saveLocal();alert('PIN reset for @'+u)}
+async function adminBlockUser(u,block){if(me.username!==ADMIN)return;
+ if(!confirm(block?'Block @'+u+' permanently? They cannot login, message or call until you unblock.':'Unblock @'+u+'? They can login again.'))return;
+ const user=S.users.find(x=>x.username===u);if(user){user.blocked=block;user.blockedAt=block?now():null;user.blockedBy=block?me.username:null;
+  await put('users',user)}
+ openAdmin();renderAll();alert(block?'🚫 @'+u+' blocked':'✅ @'+u+' unblocked')}
 async function adminRemoveUser(u){if(!confirm('Remove @'+u+' from Sahaab and all chats/groups?'))return;
  S.users=S.users.filter(x=>x.username!==u);
  for(const c of S.convs){if(c.members.includes(u)){c.members=c.members.filter(m=>m!==u);c.admins=(c.admins||[]).filter(m=>m!==u);await put('convs',c)}}
@@ -665,6 +680,8 @@ async function startCall(video){const c=activeConv();if(!c)return;
  if(mode!=='firebase')return alert('Calling needs Team sync (Firebase). Local Mode cannot call.');
  if(call)return alert('Already in a call.');
  const peer=c.members.find(m=>m!==me.username);if(!peer)return;
+ if(me.blocked)return alert('This account is blocked by admin @xalume.');
+ if(user(peer).blocked)return alert('@'+peer+' is blocked by admin. You cannot call them.');
  call={id:uid(),peer,video,role:'caller',convId:c.id,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
  try{call.stream=await getMedia(video)}catch(e){call=null;
   return alert((video?'Camera + microphone':'Microphone')+' permission needed to call.')}
@@ -694,6 +711,7 @@ function listenIncomingCalls(){if(mode!=='firebase'||!me)return;
    if(d.status!=='ringing'||handledCalls.has(d.id))return;
    if(now()-d.created>60000)return; // stale ring
    handledCalls.add(d.id);
+   if(user(d.caller).blocked){callRef(d.id).update({status:'rejected',reason:'blocked',endedAt:now()}).catch(()=>{});return}
    if(call){callRef(d.id).update({status:'rejected',reason:'busy',endedAt:now()}).catch(()=>{});return}
    const video=d.type==='video';
    call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:true};
