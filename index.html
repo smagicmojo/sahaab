@@ -134,7 +134,7 @@ input,textarea,select{max-width:100%;font-size:16px}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="muted">Admin: @xalume • v6</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
+<p class="muted">Admin: @xalume • v7</p><button class="ghost small" style="width:100%" onclick="clearDevice()">Clear this device / fresh start</button></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="avatar" id="myAvatar">S</div><div class="grow"><div class="title">Sahaab</div><div class="sub" id="mySub"></div></div>
@@ -220,9 +220,11 @@ async function doAuth(){const u=cleanUser($('authUser').value),pin=$('authPin').
   }
   sessionStorage.setItem('sahaab_me',me.username);enterApp();
  }catch(e){err.textContent=e.message||String(e)}}
+async function fetchProfile(u){if(!u||S.users.some(x=>x.username===u))return;try{const d=await fb.db.collection('users').doc(u).get();if(d.exists){S.users.push({username:u,...d.data()});renderAll()}}catch(e){}}
 function startFirebase(){unsubs.forEach(f=>f());unsubs=[];const db=fb.db;
  const sub=(q,key)=>unsubs.push(q.onSnapshot(s=>{S[key]=s.docs.map(d=>({id:d.id,...d.data()}));renderAll()},e=>console.error(key,e)));
- sub(db.collection('users'),'users');sub(db.collection('convs').where('members','array-contains',me.username),'convs');
+ if(me.username===ADMIN)sub(db.collection('users'),'users');else S.users=[me];
+ unsubs.push(db.collection('convs').where('members','array-contains',me.username).onSnapshot(s=>{S.convs=s.docs.map(d=>({id:d.id,...d.data()}));[...new Set(S.convs.flatMap(c=>c.members))].forEach(fetchProfile);renderAll()},e=>console.error('convs',e)));
  sub(db.collection('messages').where('members','array-contains',me.username),'messages');
  sub(db.collection('statuses'),'statuses');sub(db.collection('tasks').where('members','array-contains',me.username),'tasks');}
 async function put(coll,obj){if(mode==='firebase'){const{id,...data}=obj;await fb.db.collection(coll).doc(id||obj.username).set(data,{merge:true})}else saveLocal()}
@@ -342,9 +344,6 @@ function forwardMsg(id){const cs=S.convs.filter(c=>c.members.includes(me.usernam
  modal(`<h2>↪ Forward to</h2>${cs.map(c=>`<div class="item"><div class="avatar">${esc(convTitle(c)[0]||'?')}</div>
  <div class="grow"><div class="title">${esc(convTitle(c))}</div><div class="sub">${c.type==='group'?c.members.length+' members':'@'+esc(c.members.find(m=>m!==me.username)||'')}</div></div>
  <button class="small" onclick="doForward('${id}','${c.id}')">Send</button></div>`).join('')||'<p class="muted">No chats yet.</p>'}
- <h3>Or a team member</h3>${S.users.filter(u=>u.username!==me.username&&!cs.some(c=>c.type==='dm'&&c.members.includes(u.username))).map(u=>`<div class="item"><div class="avatar">${esc((u.name||u.username)[0])}</div>
- <div class="grow"><div class="title">${esc(u.name||u.username)}</div><div class="sub">@${esc(u.username)}</div></div>
- <button class="small" onclick="doForwardUser('${id}','${u.username}')">Send</button></div>`).join('')||'<p class="muted">—</p>'}
  <button class="ghost" style="width:100%;margin-top:10px" onclick="closeModal()">Cancel</button>`)}
 async function doForward(id,convId){const src=S.messages.find(m=>m.id===id);const c=S.convs.find(x=>x.id===convId);if(!src||!c)return;
  const m={...src,id:uid(),convId:c.id,members:[...c.members],sender:me.username,created:now(),readBy:[me.username],forwarded:true,replyTo:null,scheduledAt:null,reactions:{},starredBy:[]};
@@ -422,26 +421,34 @@ function cancelRecord(){if(!recorder)return;recFinish();recSend=false;try{record
 function sendRecord(){if(!recorder)return;recFinish();recSend=true;try{recorder.stop()}catch(e){}}
 function modal(html){$('modalRoot').innerHTML=`<div class="modal" onclick="if(event.target===this)closeModal()"><div class="sheet">${html}</div></div>`}
 function closeModal(){$('modalRoot').innerHTML=''}
-function openNewChat(){modal(`<h2>New chat</h2><label>Search username</label>
+let groupMembers=[];
+function openNewChat(){groupMembers=[];modal(`<h2>New chat</h2><label>Exact username</label>
 <div style="display:flex;gap:8px"><input id="findUser" placeholder="@username"><button onclick="findAndChat()">Chat</button></div>
-<div id="findErr" class="err"></div><h3>Team members</h3>
-${S.users.filter(u=>u.username!==me.username).map(u=>`<div class="item"><div class="avatar">${esc((u.name||u.username)[0])}${isOnline(u.username)?'<span class="dot"></span>':''}</div>
-<div class="grow"><div class="title">${esc(u.name)}</div><div class="sub">@${esc(u.username)} ${isOnline(u.username)?'• online':''}</div></div>
-<button class="small" onclick="startDM('${u.username}')">Chat</button></div>`).join('')||'<p class="muted">No other members yet. In Local Mode register another user on this device to test; with Firebase your team registers from their phones.</p>'}
+<p class="muted">Type the full @username to find a person. Members are not listed.</p>
+<div id="findErr" class="err"></div>
 <hr style="border-color:#ffffff18"><h3>New group</h3><label>Group name</label><input id="groupName" placeholder="Qitzone Team">
-${S.users.filter(u=>u.username!==me.username).map(u=>`<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="gm" value="${u.username}" style="width:auto"> ${esc(u.name)} (@${esc(u.username)})</label>`).join('')}
+<label>Add member by exact username</label>
+<div style="display:flex;gap:8px"><input id="groupMemberUser" placeholder="@username"><button onclick="addGroupMember()">Add</button></div>
+<div id="groupErr" class="err"></div><div id="groupMembers"></div>
 <button style="width:100%;margin-top:12px" onclick="createGroup()">Create group</button>
 <button class="ghost" style="width:100%;margin-top:8px" onclick="closeModal()">Close</button>`)}
+async function exactUser(u){if(!u||u.length<3)return null;let x=S.users.find(y=>y.username===u);if(x)return x;
+ if(mode==='firebase'){const d=await fb.db.collection('users').doc(u).get();if(!d.exists)return null;x={username:u,...d.data()};S.users.push(x);return x}return null}
+async function addGroupMember(){const u=cleanUser($('groupMemberUser').value),err=$('groupErr');err.textContent='';
+ if(u===me.username)return err.textContent='That is you.';
+ if(groupMembers.includes(u))return err.textContent='@'+u+' already added.';
+ if(!await exactUser(u))return err.textContent='No user @'+u+' found. Check the exact username.';
+ groupMembers.push(u);$('groupMemberUser').value='';renderGroupMembers()}
+function renderGroupMembers(){$('groupMembers').innerHTML=groupMembers.map(u=>`<div class="item"><div class="avatar">${esc((user(u).name||u)[0])}</div><div class="grow"><div class="title">${esc(user(u).name||u)}</div><div class="sub">@${esc(u)}</div></div><button class="ghost small" onclick="removeGroupMember('${u}')">Remove</button></div>`).join('')}
+function removeGroupMember(u){groupMembers=groupMembers.filter(x=>x!==u);renderGroupMembers()}
 async function findAndChat(){const u=cleanUser($('findUser').value);if(u===me.username)return $('findErr').textContent='That is you.';
- if(mode==='firebase'&&!S.users.some(x=>x.username===u)){const d=await fb.db.collection('users').doc(u).get();
-  if(!d.exists)return $('findErr').textContent='No user @'+u+' found. Ask them to register first.';S.users.push(d.data())}
- if(!S.users.some(x=>x.username===u))return $('findErr').textContent='No user @'+u+' found. Ask them to register first.';
+ if(!await exactUser(u))return $('findErr').textContent='No user @'+u+' found. Check the exact username.';
  startDM(u)}
 async function startDM(u){let c=S.convs.find(x=>x.type==='dm'&&x.members.includes(me.username)&&x.members.includes(u));
  if(!c){c={id:'dm_'+[me.username,u].sort().join('_'),type:'dm',members:[me.username,u],admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
   S.convs.push(c);await put('convs',c)}closeModal();openConv(c.id)}
 async function createGroup(){const name=$('groupName').value.trim();if(!name)return alert('Group name needed');
- const members=[me.username,...[...document.querySelectorAll('.gm:checked')].map(x=>x.value)];
+ const members=[me.username,...groupMembers];
  const c={id:uid(),type:'group',name,members,admins:[me.username],created:now(),mutedBy:[],archivedBy:[],pinnedBy:[],typing:{}};
  S.convs.push(c);await put('convs',c);closeModal();openConv(c.id)}
 function openPoll(){modal(`<h2>Create poll</h2><label>Question</label><input id="pollQ" placeholder="Which product today?">
@@ -467,12 +474,18 @@ function openChatInfo(){const c=activeConv();if(!c)return;const manage=canManage
  <div class="grow"><div class="title">${esc(user(m).name||m)} ${(c.admins||[]).includes(m)?'• group admin':''}</div><div class="sub">@${esc(m)} ${isOnline(m)?'• online':'• last seen '+(user(m).lastSeen?fmtTime(user(m).lastSeen):'—')}</div></div>
  ${manage&&m!==me.username?`<button class="ghost small" onclick="toggleGroupAdmin('${m}')">${(c.admins||[]).includes(m)?'Remove admin':'Make admin'}</button>
  <button class="danger small" onclick="removeMember('${m}')">Remove</button>`:''}</div>`).join('')}
- ${c.type==='group'&&manage?`<h3>Add member</h3>${S.users.filter(u=>!c.members.includes(u.username)).map(u=>`<div class="item"><div class="grow">${esc(u.name)} <span class="muted">@${esc(u.username)}</span></div><button class="small" onclick="addMember('${u.username}')">Add</button></div>`).join('')||'<p class="muted">Everyone is already in.</p>'}
+ ${c.type==='group'&&manage?`<h3>Add member by exact username</h3>
+ <div style="display:flex;gap:8px"><input id="addMemberUser" placeholder="@username"><button onclick="addMemberExact()">Add</button></div>
+ <div id="addMemberErr" class="err"></div>
  <button class="danger" style="width:100%;margin-top:14px" onclick="deleteGroup()">Delete group & messages</button>`:''}
  <button class="ghost" style="width:100%;margin-top:10px" onclick="closeModal()">Close</button>`)}
 async function saveConv(c){await put('convs',c);renderAll();openChatInfo()}
 async function renameGroup(){const c=activeConv();c.name=$('renameG').value.trim()||c.name;await saveConv(c)}
 async function addMember(u){const c=activeConv();c.members.push(u);await saveConv(c)}
+async function addMemberExact(){const c=activeConv(),u=cleanUser($('addMemberUser').value),err=$('addMemberErr');err.textContent='';
+ if(c.members.includes(u))return err.textContent='@'+u+' is already in this group.';
+ if(!await exactUser(u))return err.textContent='No user @'+u+' found. Check the exact username.';
+ addMember(u)}
 async function removeMember(u){const c=activeConv();c.members=c.members.filter(m=>m!==u);c.admins=(c.admins||[]).filter(m=>m!==u);
  for(const m of S.messages.filter(m=>m.convId===c.id&&m.members.includes(u))){m.members=m.members.filter(x=>x!==u);await put('messages',m)}await saveConv(c)}
 async function toggleGroupAdmin(u){const c=activeConv();c.admins=c.admins||[];c.admins=c.admins.includes(u)?c.admins.filter(m=>m!==u):[...c.admins,u];await saveConv(c)}
