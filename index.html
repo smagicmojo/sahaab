@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 22</p></div></section>
+<p class="authver">Sahaab &bull; Version 23</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -1056,7 +1056,7 @@ async function getMedia(video){try{return await navigator.mediaDevices.getUserMe
  video:video?{facingMode:call&&call.facing||'user',width:{ideal:1280},height:{ideal:720}}:false})}
  catch(e){if(!video)throw e; // camera busy/denied: continue voice-only
   const s=await navigator.mediaDevices.getUserMedia({audio:true});
-  if(call){call.video=false;call._voiceOnly=true}return s}}
+  if(call){call.video=false;call._voiceOnly=true;call.speaker=false}return s}}
 function addIceListener(ref,pc,queue){let un=null,timer=0,stopped=false,attempt=0;
  const attach=()=>{if(stopped)return;un=ref.onSnapshot(s=>{attempt=0;s.docChanges().forEach(ch=>{if(ch.type!=='added')return;
   const cand=new RTCIceCandidate(ch.doc.data());
@@ -1081,10 +1081,10 @@ async function startCall(video){const c=activeConv();if(!c)return;
  const peer=c.members.find(m=>m!==me.username);if(!peer)return;
  if(me.blocked)return alert('This account is blocked by admin @xalume.');
  if(user(peer).blocked)return alert('@'+peer+' is blocked by admin. You cannot call them.');
- call={id:uid(),peer,video,role:'caller',convId:c.id,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:false};
+ call={id:uid(),peer,video,role:'caller',convId:c.id,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:!!video}; // voice=ear, video=loudspeaker
  try{call.stream=await getMedia(video)}catch(e){call=null;
   return alert((video?'Camera + microphone':'Microphone')+' permission needed to call.')}
- video=call.video;showCall(peer,video,video?'Video calling…':'Calling…');inCallCtrls();
+ video=call.video;applySpeaker();showCall(peer,video,video?'Video calling…':'Calling…');inCallCtrls();
  if(video)$('localVideo').srcObject=call.stream;
  const pc=call.pc=newPC();call.stream.getTracks().forEach(t=>pc.addTrack(t,call.stream));
  const ref=callRef(call.id);
@@ -1114,7 +1114,7 @@ function listenIncomingCalls(){if(mode!=='firebase'||!me)return;
    if(user(d.caller).blocked){callRef(d.id).update({status:'rejected',reason:'blocked',endedAt:now()}).catch(()=>{});return}
    if(call){callRef(d.id).update({status:'rejected',reason:'busy',endedAt:now()}).catch(()=>{});return}
    const video=d.type==='video';
-   call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:false};
+   call={id:d.id,peer:d.caller,video,role:'callee',offer:d.offer,unsubs:[],queue:[],facing:'user',muted:false,camOff:false,speaker:!!video}; // voice=ear, video=loudspeaker
    showCall(d.caller,video,'Sahaab '+(video?'video':'voice')+' call…');incomingCtrls();ringStart();if(document.hidden||!document.hasFocus())showLocalNotification('📞 Sahaab call',(user(d.caller).name||d.caller)+' is calling…',{tag:'call-'+d.id,requireInteraction:true,kind:'call',callId:d.id});
    call.timeoutInt=setTimeout(()=>{if(call&&call.role==='callee'&&!call.connected)cleanupCall()},Math.max(10000,(d.created||now())+80000-now()));
    call.unsubs.push(callRef(d.id).onSnapshot(doc=>{if(!call||call.id!==d.id||!doc.exists)return;
