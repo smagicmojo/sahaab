@@ -225,7 +225,7 @@ body.light .bottomnav{background:#fff}
 <div id="userHint" class="muted"></div>
 <label>PIN (6 digits)</label><input id="authPin" type="password" inputmode="numeric" maxlength="6" placeholder="••••••">
 <button style="width:100%;margin-top:18px" onclick="doAuth()" id="authBtn">Login</button><div class="err" id="authErr"></div>
-<p class="authver">Sahaab &bull; Version 29</p></div></section>
+<p class="authver">Sahaab &bull; Version 30</p></div></section>
 
 <section id="app" class="hidden"><div id="modeBanner" class="banner hidden"></div><div class="main" id="main">
 <aside class="side"><div class="sidehead"><div class="bigtitle">Chats</div>
@@ -628,7 +628,10 @@ function renderChat(){const c=S.convs.find(x=>x.id===activeId);$('noChat').class
  const typing=Object.entries(c.typing||{}).filter(([u,t])=>u!==me.username&&now()-t<5000).map(([u])=>'@'+u);
  $('chatSub').textContent=typing.length?typing.join(', ')+' typing…':c.type==='group'?c.members.map(m=>'@'+m).join(', '):
   (()=>{const o=c.members.find(m=>m!==me.username);return isOnline(o)?'online':'last seen '+(user(o).lastSeen?fmtTime(user(o).lastSeen):'—')})()+(c.disappearHours?` • disappearing ${c.disappearHours}h`:'');
- $('msgs').innerHTML=convMsgs(c.id).map(m=>msgHtml(c,m)).join('')||'<div class="empty">Say hello 👋</div>'}
+ const _va=[...document.querySelectorAll('audio[id^="va-"]')].map(a=>({id:a.id.slice(3),t:a.currentTime,playing:!a.paused})).filter(x=>x.t>0||x.playing);
+ $('msgs').innerHTML=convMsgs(c.id).map(m=>msgHtml(c,m)).join('')||'<div class="empty">Say hello 👋</div>';
+ _va.forEach(x=>{const a=$('va-'+x.id),b=$('vp-'+x.id);if(!a)return;try{a.currentTime=x.t}catch(e){}
+  if(x.playing){a.play().catch(()=>{});if(b)b.textContent='⏸'}else if(b)b.textContent='▶';voiceProg(x.id)})}
 let _receiptBusy=false;
 async function markDelivered(){if(mode!=='firebase'||!me||_receiptBusy)return;
  const todo=S.messages.filter(m=>m.sender!==me.username&&!(m.deliveredTo||[]).includes(me.username)&&(!m.scheduledAt||m.scheduledAt<=now()));
@@ -865,7 +868,8 @@ function recUI(on){$('recBar').classList.toggle('hidden',!on);$('micBtn').innerH
  if(on){$('recWave').innerHTML=Array.from({length:26},()=>'<i></i>').join('');$('recBar').classList.remove('paused');$('recPauseBtn').textContent='⏸';recTick()}}
 async function toggleRecord(){if(recorder&&(recorder.state==='recording'||recorder.state==='paused')){sendRecord();return}
  try{recStream=await navigator.mediaDevices.getUserMedia({audio:true});recChunks=[];recElapsed=0;recSend=false;
-  recorder=new MediaRecorder(recStream);
+  const _mime=['audio/mp4','audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus'].find(m=>{try{return MediaRecorder.isTypeSupported(m)}catch(e){return false}});
+  recorder=new MediaRecorder(recStream,_mime?{mimeType:_mime}:undefined);
   try{const ctx=new (window.AudioContext||window.webkitAudioContext)();const src=ctx.createMediaStreamSource(recStream);
    recAnalyser=ctx.createAnalyser();recAnalyser.fftSize=256;src.connect(recAnalyser)}catch(e){recAnalyser=null}
   recorder.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};
